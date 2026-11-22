@@ -1,4 +1,9 @@
-"""The curated resource catalog (data/resources.yaml plus certifications and projects), filtered by role and school."""
+"""The curated resource catalog, filtered by role and school.
+
+Certifications, school courses and student orgs come from the database (app/services/catalog_store.py);
+online courses from data/resources.yaml and projects from data/projects.json. The database is seeded
+from data/resources.yaml plus the UW–Madison course guide data in data/uw_courses.
+"""
 from functools import lru_cache
 import json
 import re
@@ -6,12 +11,15 @@ import re
 import yaml
 
 from app.core.config import BACKEND_ROOT
-from app.services.certifications.catalog import get_catalog as certification_catalog
+from app.services import catalog_store, uw_courses
+from app.services.course_listing import is_listed
 from app.services.skill_gaps.assets import ASSET_ROOT
 from app.services.skill_gaps.storage import load
 
 CATALOG_PATH = BACKEND_ROOT / "data" / "resources.yaml"
 PROJECTS_PATH = BACKEND_ROOT / "data" / "projects.json"
+# Real projects pulled from GitHub by scripts/sync_github_projects.py (optional; may be absent).
+GITHUB_PROJECTS_PATH = BACKEND_ROOT / "data" / "github_projects.json"
 
 # projects.json names roles by career path.
 FAMILY_TO_CATALOG = {
@@ -29,25 +37,39 @@ def _school_key(name: str | None) -> str:
     return _SCHOOL_ALIASES.get(key, key)
 
 
+def same_school(school: str | None, university: str | None) -> bool:
+    """Whether a catalog row's school is the student's university, whichever way it is spelled."""
+    return _school_key(school) == _school_key(university)
+
+
 @lru_cache
 def load_catalog() -> tuple[dict, ...]:
-    entries = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))["resources"]
+    entries = yaml.safe_load(CATALOG_PATH.read_text(encoding="utf-8"))["resources"] + uw_courses.course_entries()
     ids = [entry["id"] for entry in entries]
     if len(ids) != len(set(ids)):
-        raise ValueError("Duplicate resource id in data/resources.yaml")
+        raise ValueError("Duplicate resource id in data/resources.yaml or data/uw_courses")
     return tuple(entries)
 
 
 @lru_cache
 def load_projects() -> tuple[dict, ...]:
-    return tuple(json.loads(PROJECTS_PATH.read_text(encoding="utf-8")))
+    """Hand-written projects first, then the GitHub-sourced ones; an id appears once."""
+    projects = json.loads(PROJECTS_PATH.read_text(encoding="utf-8"))
+    if GITHUB_PROJECTS_PATH.exists():
+        projects += json.loads(GITHUB_PROJECTS_PATH.read_text(encoding="utf-8"))
+    unique: dict[str, dict] = {}
+    for project in projects:
+        unique.setdefault(project["id"], project)
+    return tuple(unique.values())
 
 
 def _project(project: dict) -> dict:
     """A projects.json entry (the resources agent's catalog) as a resource."""
-    return {"id": project["id"], "type": "project", "title": project["title"], "provider": "Project",
+    # Projects have no provider to name; the card's spot for it stays empty.
+    return {"id": project["id"], "type": "project", "title": project["title"], "provider": "",
             "meta": f"{project['difficulty'].capitalize()} · about {project['estimated_hours']} hours",
-            "description": project["description"], "skills": project["supported_skill_ids"]}
+            "description": project["description"], "skills": project["supported_skill_ids"],
+            "url": project.get("url")}
 
 
 def _certification(item, family: str) -> dict:
@@ -66,15 +88,20 @@ def family_skills(family: str) -> frozenset[str]:
 
 
 def resources_for(family: str, university: str | None) -> list[dict]:
-    """Resources that close at least one of the role's skills; school ones only for that school."""
+    """Resources that close at least one of the role's skills; school ones only for that school.
+    School courses not taught recently are left out (course_listing.is_listed)."""
     skills = family_skills(family)
     school = _school_key(university)
     result = []
-    certifications = [_certification(item, family) for item in certification_catalog()["certifications"]
-                      if family in item.skills]
+    snapshot = catalog_store.get_snapshot()
+    online = [entry for entry in load_catalog() if entry["type"] not in catalog_store.DATABASE_TYPES]
+    certifications = [_certification(item, family) for item in snapshot.certifications if family in item.skills]
     projects = [_project(project) for project in load_projects() if project["career_path"] == FAMILY_TO_CATALOG[family]]
-    for entry in [*load_catalog(), *certifications, *projects]:
+    # Same order as before the move: clubs, online courses, school courses, certifications, projects.
+    for entry in [*snapshot.student_orgs, *online, *snapshot.school_courses, *certifications, *projects]:
         if entry.get("school") and _school_key(entry["school"]) != school:
+            continue
+        if entry["type"] == "school_course" and not is_listed(entry):
             continue
         closes = [skill for skill in entry["skills"] if skill in skills]
         if closes:

@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, RotateCcw } from "lucide-react";
 
-import { AnalysisGate, GapBar, GapLegend, GapMeta, MatchRing, ROLE_NAMES, SourceNote, skillLabel } from "@/components/career/route-parts";
+import { AnalysisGate, AnalysisSteps, GapBar, GapLegend, GapMeta, MatchRing, ROLE_NAMES, SourceNote, StatusCard, skillLabel } from "@/components/career/route-parts";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { Button } from "@/components/ui/button";
 import { percent, rankGaps, rankStrengths } from "@/lib/career";
+import { returnToSetup } from "@/lib/setup-save";
 import { cn } from "@/lib/utils";
 
 const NEXT_STEPS = [
@@ -19,22 +20,39 @@ const NEXT_STEPS = [
 /** After setup: the first match and the biggest gaps, while or once the analysis runs. */
 export function RouteResult() {
   const router = useRouter();
-  const { family, run } = useSkillGapAnalysis();
+  const { family, run, snapshot, loaded, restoring, submitting, awaiting, awaitError, reload } = useSkillGapAnalysis();
   const role = ROLE_NAMES[family];
-  const report = run?.status === "completed" ? run.report : null;
+  // Until the destination and résumé setup just saved have loaded, anything shown is the old route.
+  const current = !awaiting && run !== null && snapshot !== null && run.user_id === snapshot.user_id
+    && run.resume_id === snapshot.resume_id && run.job_family === snapshot.job_family;
+  const report = current && run.status === "completed" ? run.report : null;
+  // Home waits for the new route; it opens again if the analysis fails or there's nothing to run.
+  const loading = !report && (Boolean(awaiting) || !loaded || restoring || submitting || run?.status === "queued" || run?.status === "running");
 
   return (
     <div className="mx-auto flex w-full max-w-300 flex-1 flex-col px-4 py-6 sm:px-6">
       {!report ? (
-        <div className="grid flex-1 place-items-center"><div className="w-full max-w-3xl"><AnalysisGate /></div></div>
+        <div className="grid flex-1 place-items-center"><div className="w-full max-w-3xl">
+          {awaiting ? <AwaitingRoute error={awaitError} onRetry={reload} /> : <AnalysisGate steps />}
+        </div></div>
       ) : <ReadyRoute role={role} />}
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        {/* Back to the setup step that led here: the résumé review, or Add a destination. */}
-        <Button variant="ghost" size="lg" onClick={() => router.back()}>Back</Button>
-        <Button asChild size="lg"><Link href="/dashboard">Go to my home page<ArrowRight data-icon="inline-end" /></Link></Button>
+        {/* Back to the setup step that led here (the target role), with what was entered kept. */}
+        <Button variant="ghost" size="lg" onClick={() => { returnToSetup(); router.back(); }}>Back</Button>
+        {loading
+          ? <Button size="lg" disabled>Go to my home page<ArrowRight data-icon="inline-end" /></Button>
+          : <Button asChild size="lg"><Link href="/dashboard">Go to my home page<ArrowRight data-icon="inline-end" /></Link></Button>}
       </div>
     </div>
   );
+}
+
+/** The new destination is saved but not loaded yet, or loading it failed. */
+function AwaitingRoute({ error, onRetry }: { error?: string; onRetry: () => void }) {
+  return <StatusCard busy={!error} title={error ? "Couldn’t load your route" : "Loading your route…"}
+    detail={error ?? "Your saved résumé and destination will appear in a moment."}
+    steps={!error && <AnalysisSteps />}
+    action={error && <Button size="lg" onClick={onRetry}><RotateCcw data-icon="inline-start" />Try again</Button>} />;
 }
 
 function ReadyRoute({ role }: { role: string }) {
@@ -51,8 +69,8 @@ function ReadyRoute({ role }: { role: string }) {
 
   return <>
     <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:gap-8 sm:text-left">
-      <MatchRing value={match} size={120} stroke={12} />
-      <div className="grid gap-2">
+      <MatchRing value={match} size={120} stroke={12} reveal className="entrance-settle" />
+      <div className="entrance-rise grid gap-2 [animation-delay:150ms]">
         <h1 className="max-w-3xl text-page-title">
           {match === null ? `Your route to ${role}` : `You’re ${percent(match)} of the way to ${role}`}
         </h1>
@@ -62,7 +80,7 @@ function ReadyRoute({ role }: { role: string }) {
     </div>
 
     <div className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-      <section aria-labelledby="gaps" className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <section aria-labelledby="gaps" className="entrance-rise rounded-2xl border border-border bg-card p-6 shadow-card [animation-delay:230ms]">
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="gaps" className="text-section">Biggest gaps</h2>
           <span className="eyebrow">By demand</span>
@@ -75,7 +93,7 @@ function ReadyRoute({ role }: { role: string }) {
         <div className="mt-4"><GapLegend /></div>
       </section>
 
-      <section aria-labelledby="nextup">
+      <section aria-labelledby="nextup" className="entrance-rise [animation-delay:310ms]">
         <h2 id="nextup" className="text-section">What happens next</h2>
         <p className="mt-1 text-muted-foreground">Three steps from here to a plan you can follow.</p>
         <ol className="mt-4 grid gap-3">
