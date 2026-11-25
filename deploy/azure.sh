@@ -28,6 +28,16 @@ REGISTRY=ghcr.io/$(echo "$GHCR_OWNER" | tr '[:upper:]' '[:lower:]')   # ghcr nam
 API_IMAGE=$REGISTRY/careergps-api:$TAG
 WEB_IMAGE=$REGISTRY/careergps-web:$TAG
 
+# Only dev's latest commit is deployed: CI runs on pushes to dev, and a manual run must match it.
+# ALLOW_NON_DEV=1 overrides this for emergencies.
+if [[ -z ${GITHUB_ACTIONS:-} && -z ${ALLOW_NON_DEV:-} ]]; then
+  git fetch -q origin dev
+  if [[ $(git rev-parse HEAD) != $(git rev-parse origin/dev) ]] || ! git diff --quiet HEAD; then
+    echo "Refusing to deploy: check out the latest dev with no local changes (git checkout dev && git pull)." >&2
+    exit 1
+  fi
+fi
+
 for f in backend/.env frontend/.env; do [[ -f $f ]] || { echo "Missing $f" >&2; exit 1; }; done
 
 echo "==> Resource group and Container Apps environment"
