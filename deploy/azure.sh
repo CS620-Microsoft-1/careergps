@@ -31,11 +31,13 @@ WEB_IMAGE=$REGISTRY/careergps-web:$TAG
 for f in backend/.env frontend/.env; do [[ -f $f ]] || { echo "Missing $f" >&2; exit 1; }; done
 
 echo "==> Resource group and Container Apps environment"
-az provider register -n Microsoft.App --wait -o none
-az group show -n "$RG" -o none 2>/dev/null || az group create -n "$RG" -l "$LOCATION" -o none
-# No Log Analytics workspace (it bills per GB); live logs still work with `az containerapp logs show`.
-az containerapp env show -n "$ENV_NAME" -g "$RG" -o none 2>/dev/null ||
+# First run only. CI's deploy identity can't do these: it has Contributor on the resource group alone.
+if ! az containerapp env show -n "$ENV_NAME" -g "$RG" -o none 2>/dev/null; then
+  az provider register -n Microsoft.App --wait -o none
+  az group show -n "$RG" -o none 2>/dev/null || az group create -n "$RG" -l "$LOCATION" -o none
+  # No Log Analytics workspace (it bills per GB); live logs still work with `az containerapp logs show`.
   az containerapp env create -n "$ENV_NAME" -g "$RG" -l "$LOCATION" --logs-destination none -o none
+fi
 # App URLs are https://<app>.<environment domain>, known only once the environment exists.
 DOMAIN=$(az containerapp env show -n "$ENV_NAME" -g "$RG" --query properties.defaultDomain -o tsv)
 API_URL=${API_URL:-https://$API_APP.$DOMAIN}
