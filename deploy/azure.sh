@@ -111,8 +111,14 @@ if [[ $(az containerapp show -n "$API_APP" -g "$RG" --query identity.type -o tsv
   az containerapp delete -n "$API_APP" -g "$RG" --yes -o none
 fi
 if az containerapp show -n "$API_APP" -g "$RG" -o none 2>/dev/null; then
+  OLD_IMAGE=$(az containerapp show -n "$API_APP" -g "$RG" --query "properties.template.containers[0].image" -o tsv)
   az containerapp secret set -n "$API_APP" -g "$RG" --secrets "${SECRETS[@]}" -o none
   az containerapp update -n "$API_APP" -g "$RG" --image "$API_IMAGE" --set-env-vars "${ENV_VARS[@]}" -o none
+  # A new image starts fresh with the new secrets; the same image needs a restart to read them.
+  if [[ $OLD_IMAGE == "$API_IMAGE" ]]; then
+    az containerapp revision restart -n "$API_APP" -g "$RG" \
+      --revision "$(az containerapp show -n "$API_APP" -g "$RG" --query properties.latestRevisionName -o tsv)" -o none
+  fi
 else
   # Exactly one replica: résumé analysis runs on a background thread, and plan/run stores use
   # in-process locks and local files, so scaling to zero or out would lose work.
