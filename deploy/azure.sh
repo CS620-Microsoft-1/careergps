@@ -143,7 +143,7 @@ Deployed $TAG
   Frontend: $WEB_URL
   API:      $API_URL
 
-First deploy only:
+Setup, needed once (skip if already done; the identity and URLs stay the same across deploys):
   1. Send the Foundry project owner the API's identity ($IDENTITY) and ask them to run:
        az role assignment create --assignee $PRINCIPAL_ID --role "Foundry User" --scope <Foundry resource ID>
   2. Supabase -> Authentication -> URL Configuration: Site URL $WEB_URL, add redirect URL $WEB_URL/**
