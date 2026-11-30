@@ -84,10 +84,11 @@ done
 # backend/.env -> one secret per key (lowercase, dashes) and an env var that references it.
 # MIGRATION_DATABASE_URL is left out: migrations are run by the database owner, not the app.
 # shortcut: secret values pass as CLI arguments on this machine; use `--yaml` if that ever matters.
-SECRETS=() ENV_VARS=()
+SECRETS=() ENV_VARS=() DB_URL=
 while IFS= read -r -d '' pair; do
   key=${pair%%=*} name=$(echo "${pair%%=*}" | tr '[:upper:]_' '[:lower:]-')
   SECRETS+=("$name=${pair#*=}") ENV_VARS+=("$key=secretref:$name")
+  [[ $key == DATABASE_URL ]] && DB_URL=${pair#*=}
 done < <(python3 - "$WEB_URL" <<'PY'
 import sys
 settings = {}
@@ -102,6 +103,17 @@ settings["CORS_ORIGINS"] = sys.argv[1]
 sys.stdout.write("".join(f"{k}={v}\0" for k, v in settings.items()))
 PY
 )
+
+echo "==> Checking database migrations"
+# New code must not go live before its tables exist. The database owner applies migrations
+# (alembic upgrade head); this only reads the version, from inside the image being deployed.
+if ! CURRENT=$(DATABASE_URL=$DB_URL docker run --rm --platform linux/amd64 -e DATABASE_URL "$API_IMAGE" alembic current 2>&1) ||
+   [[ $CURRENT != *"(head)"* ]]; then
+  echo "Refusing to deploy: the database is not at this code's latest migration." >&2
+  echo "Ask the database owner to run 'alembic upgrade head', then deploy again. alembic said:" >&2
+  echo "$CURRENT" | tail -3 >&2
+  exit 1
+fi
 
 echo "==> API identity"
 # Express environments (Azure picks that mode itself) reject system-assigned identities, so the API
