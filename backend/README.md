@@ -247,6 +247,7 @@ app/
 ├── core/
 │   ├── config.py            # Settings read from .env (database, CORS, Supabase Auth, Foundry)
 │   ├── options.py           # career goal choices (target roles, experience levels); mirrors the frontend
+│   ├── request_context.py   # per-request holder for the user id on agent_calls rows
 │   └── security.py          # verifies Supabase Auth access tokens (JWTs)
 ├── api/
 │   ├── deps.py              # get_db, get_current_user (token), get_current_db_user (token + users row)
@@ -261,6 +262,8 @@ app/
 │   └── check_connection.py  # connectivity test
 ├── models/
 │   ├── __init__.py          # import every model here so Alembic can see it
+│   ├── agent_call.py        # agent_calls (latency, tokens and cost of each Agent call)
+│   ├── audit_log.py         # audit_log (one row per data write)
 │   ├── catalog.py           # certifications, school_courses, student_orgs, catalog_versions
 │   ├── job_posting.py       # job_postings + ingest_runs
 │   ├── resume.py            # resumes + experiences, educations, projects, achievements, skills
@@ -272,6 +275,9 @@ app/
 │   └── market.py            # NormalizedPosting, MarketProfile
 └── services/
     ├── accounts.py          # creates and updates users + their confirmed résumés
+    ├── agent_calls.py       # records every Foundry Agent call in agent_calls
+    ├── audit.py             # records every data write in audit_log
+    ├── model_prices.py      # token prices for the cost estimate
     ├── catalog_store.py     # reads certifications, courses and clubs (cached; falls back to data/)
     ├── catalog_writes.py    # writes them: seed script and catalog refresh
     ├── course_listing.py    # hides school courses not taught in the last four semesters
@@ -1080,6 +1086,87 @@ scores don't change.
   - Not found: shortened names ("Databases", "Data Structures"). A sentence under an education
     entry that uses a course name ("built a machine learning model") is found by mistake; the
     student answers "Not now".
+
+## Agent call metrics
+
+Every Foundry Agent request (`responses.create`) writes one row to `agent_calls` (migration
+`9ea89c504d80`): the Agent name and version, the model, the student (`user_id`), the Skill Gap run
+(`run_id`), `status`, `error_type`, `latency_ms`, the four token counts and `cost_usd`. Prompts and
+answers are never stored; an error keeps only its class name.
+
+- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent and
+  the three Skill Gap groups (through `skill_gaps/transport.create_response`). A new call site must
+  wrap its request: `agent_calls.call(name, version, client.responses.create, **kwargs)`.
+  `tests/test_agent_calls.py` fails if any `responses.create(` in `app/` is called directly.
+- **Latency** is `responses.create` alone, not creating or deleting the conversation.
+- **Cost** is an estimate from `app/services/model_prices.py` (USD per 1M tokens, Azure Global
+  Standard list prices, checked 2026-11-25). A model with no listed price gets tokens but no cost,
+  and a warning in the log. Cache writes and the long-context tier are not counted.
+- **Who:** `RequestContextMiddleware` starts a holder per request and `get_current_user` fills in the
+  user. Work moved to another thread must use `agent_calls.in_context(fn)` as its target, or its
+  calls have no user. Job posting analysis runs without a signed-in user, so `user_id` is empty.
+- **Account deletion:** `user_id` references `auth.users` with `ON DELETE SET NULL`, so `DELETE /me`
+  (which removes the Supabase Auth user) unlinks that student's rows but keeps them in the latency and
+  cost totals. The rows hold no prompts or answers.
+- **Never in the way:** the row is written in its own short session after the call. If that write
+  fails, the call's result or error is returned unchanged and a warning is logged. The engine's
+  5-second `connect_timeout` (`app/db/session.py`) keeps an unreachable database from holding the
+  response for long.
+
+```sql
+-- Calls, p50/p95 latency and cost per Agent over the last 7 days
+SELECT agent, count(*) AS calls,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms,
+       sum(cost_usd) AS cost_usd,
+       count(*) FILTER (WHERE status <> 'completed') AS not_completed
+FROM agent_calls
+WHERE created_at > now() - interval '7 days'
+GROUP BY agent ORDER BY cost_usd DESC NULLS LAST;
+```
+
+## Audit log
+
+`audit_log` (migration `3cbf0057f8a3`) has one row per data write: `action`, `target_type` /
+`target_id`, the student whose data changed (`user_id`), `source` (`api` for a signed-in request or
+work it started, `script` for a command an operator runs) and `details`. `details` holds ids,
+statuses, counts and changed field names, **never résumé content or field values**.
+
+- **Same transaction:** a database write adds its row with `audit.record(session, ...)` before it
+  commits, so the change and its record commit or roll back together.
+- **Plan files:** the plan is local JSON, not a table, so `audit.record_detached(...)` writes its
+  row in a separate transaction after the file is saved; a failure there is logged, not raised. The
+  engine's 5-second `connect_timeout` keeps an unreachable database from holding Save, Done or Remove.
+- **Account deletion:** `user_id` references `auth.users` with `ON DELETE CASCADE`, so `DELETE /me`
+  removes the student's records too. This is on purpose: the rows say what the student did and when,
+  and deleting an account means deleting that history. (`agent_calls` uses `SET NULL` instead: its
+  rows only count latency and cost.) Shared data (catalog, ingest) has no user.
+- **`audit_events` view:** `audit_log` and `agent_calls` as one timeline (`occurred_at`, `user_id`,
+  `kind` = `data_write` / `agent_call`, `source`, `action`, `target_type`, `target_id`, `status`,
+  `details`).
+
+What is recorded:
+
+| Action | Written by |
+| --- | --- |
+| `account.created`, `account.updated` (field names), `account.email_synced` | `AccountService` |
+| `resume.added`, `destination.resume_selected` | `AccountService.add_resume` / `use_resume` |
+| `course.marked_taken` (only when new), `course.unmarked_taken` | `student_courses` |
+| `plan.item_saved`, `plan.item_removed` | `LocalPlanStore` (separate transaction) |
+| `skill_gap.run_created`, `skill_gap.run_completed` | `DbRunStore` |
+| `catalog.seeded` (counts per table) | `scripts/seed_catalog.py` |
+| `resume.children_rebuilt` (row counts) | `scripts/backfill_resume_children.py` |
+| `postings.ingested` (one summary per run; `ingest_runs` has each board) | `services/postings/ingest.py` |
+
+A new write method must call `audit.record` and be added to `RECORDING` in `tests/test_audit.py`,
+or be listed in `NOT_RECORDING` with the reason. That test fails for any unlisted method that
+commits or saves a plan file.
+
+```sql
+-- One student's timeline, newest first
+SELECT occurred_at, kind, source, action, target_type, target_id, status, details
+FROM audit_events WHERE user_id = '<user id>' ORDER BY occurred_at DESC LIMIT 50;
+```
 
 ## Changing the schema
 
