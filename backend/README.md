@@ -923,8 +923,8 @@ The unrelated existing résumé tests are unchanged.
   `resume_id` that role is matched against; several roles can use the same résumé, and a résumé in
   use can't be deleted. `users.target_role` selects the destination the app shows.
 - The `users.id → auth.users` foreign key exists only in the migration; `migrations/env.py` stops
-  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model
-  (`plan_items` exists only in migrations): write table drops by hand.
+  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model:
+  write table drops by hand.
 - `POST /me` reads `auth.users` (`email_confirmed_at` and `created_at`, the terms consent time)
   directly. That works with the `postgres` role used now; a limited database role for the backend
   will need `SELECT` on `auth.users`, or those two columns.
@@ -1152,7 +1152,7 @@ What is recorded:
 | `account.created`, `account.updated` (field names), `account.email_synced` | `AccountService` |
 | `resume.added`, `destination.resume_selected` | `AccountService.add_resume` / `use_resume` |
 | `course.marked_taken` (only when new), `course.unmarked_taken` | `student_courses` |
-| `plan.item_saved`, `plan.item_removed` | `LocalPlanStore` (separate transaction) |
+| `plan.item_saved`, `plan.item_removed` (only when a row was removed) | `services/plans.py` |
 | `skill_gap.run_created`, `skill_gap.run_completed` | `DbRunStore` |
 | `catalog.seeded` (counts per table) | `scripts/seed_catalog.py` |
 | `resume.children_rebuilt` (row counts) | `scripts/backfill_resume_children.py` |
@@ -1160,7 +1160,7 @@ What is recorded:
 
 A new write method must call `audit.record` and be added to `RECORDING` in `tests/test_audit.py`,
 or be listed in `NOT_RECORDING` with the reason. That test fails for any unlisted method that
-commits or saves a plan file.
+commits.
 
 ```sql
 -- One student's timeline, newest first
