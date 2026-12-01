@@ -16,6 +16,7 @@ import {
   skillLabel,
 } from "@/components/career/route-parts";
 import { usePlan } from "@/components/plan/plan-provider";
+import { RoadmapExportButton } from "@/components/plan/roadmap-export-button";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,6 +50,7 @@ export function PlanView() {
           ))}
         </div>
         <Button asChild variant="outline" size="lg"><Link href="/resources"><Plus data-icon="inline-start" />Add resources</Link></Button>
+        <RoadmapExportButton key={`${family}:${run?.id ?? ""}`} />
       </div>} />
 
     {!loaded || plan.status === "loading" ? <p role="status" className="flex items-center gap-2 text-muted-foreground"><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />Loading your plan…</p>
