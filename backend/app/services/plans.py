@@ -1,59 +1,52 @@
-"""Saved resources per student and role, kept as local JSON like the skill-gap runs.
+"""Saved resources per student and role, in plan_items.
 
-One file per user under local_results/plans. Moving this to a database table needs a migration;
-until then the same single-host limits as docs/testing/SKILL_GAP_WEB_LOCAL.md apply.
+Each write adds its audit row to the same session, so the change and its record commit together.
 """
-from datetime import datetime, timezone
-from functools import lru_cache
-from pathlib import Path
-from threading import Lock
-from uuid import UUID
+import uuid
 
-from app.core.config import BACKEND_ROOT
-from app.services.skill_gaps.storage import load, save_json
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
-
-def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+from app.models import PlanItemRecord
+from app.services import audit
 
 
-class LocalPlanStore:
-    def __init__(self, directory: Path) -> None:
-        self.directory = directory.resolve()
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self._lock = Lock()
-
-    def _path(self, user_id: UUID) -> Path:
-        # UUID formatting keeps the name to hex and dashes.
-        return self.directory / f"{UUID(str(user_id))}.json"
-
-    def _read(self, user_id: UUID) -> dict:
-        path = self._path(user_id)
-        return load(path) if path.exists() else {"families": {}}
-
-    def items(self, user_id: UUID, family: str) -> list[dict]:
-        with self._lock:
-            saved = self._read(user_id)["families"].get(family, {})
-        return [{"resource_id": key, **value} for key, value in saved.items()]
-
-    def set_status(self, user_id: UUID, family: str, resource_id: str, status: str) -> dict:
-        with self._lock:
-            data = self._read(user_id)
-            saved = data["families"].setdefault(family, {})
-            item = saved.get(resource_id) or {"saved_at": _now()}
-            item["status"] = status
-            item["done_at"] = (item.get("done_at") or _now()) if status == "done" else None
-            saved[resource_id] = item
-            save_json(self._path(user_id), data)
-        return {"resource_id": resource_id, **item}
-
-    def remove(self, user_id: UUID, family: str, resource_id: str) -> None:
-        with self._lock:
-            data = self._read(user_id)
-            if data["families"].get(family, {}).pop(resource_id, None) is not None:
-                save_json(self._path(user_id), data)
+def _item(row: PlanItemRecord) -> dict:
+    return {"resource_id": row.resource_id, "status": row.status, "saved_at": row.saved_at.isoformat(),
+            "done_at": row.done_at.isoformat() if row.done_at else None}
 
 
-@lru_cache
-def get_plan_store() -> LocalPlanStore:
-    return LocalPlanStore(BACKEND_ROOT / "local_results" / "plans")
+def items(session: Session, user_id: uuid.UUID, family: str) -> list[dict]:
+    rows = session.scalars(select(PlanItemRecord)
+                           .where(PlanItemRecord.user_id == user_id, PlanItemRecord.job_family == family)
+                           .order_by(PlanItemRecord.saved_at, PlanItemRecord.resource_id))
+    return [_item(row) for row in rows]
+
+
+def set_status(session: Session, user_id: uuid.UUID, family: str, resource_id: str, status: str) -> dict:
+    """Save a resource, or change its status. saved_at stays from the first save; marking done again
+    keeps the first done_at, and "saved" clears it."""
+    statement = insert(PlanItemRecord).values(user_id=user_id, job_family=family, resource_id=resource_id,
+                                              status=status, done_at=func.now() if status == "done" else None)
+    statement = statement.on_conflict_do_update(
+        index_elements=["user_id", "job_family", "resource_id"],
+        set_={"status": statement.excluded.status,
+              "done_at": case((statement.excluded.status == "done", func.coalesce(PlanItemRecord.done_at, func.now())),
+                              else_=None)})
+    item = _item(session.execute(statement.returning(PlanItemRecord)).scalar_one())
+    audit.record(session, "plan.item_saved", user_id=user_id, target=("resource", resource_id),
+                 details={"job_family": family, "status": status})
+    session.commit()
+    return item
+
+
+def remove(session: Session, user_id: uuid.UUID, family: str, resource_id: str) -> None:
+    removed = session.execute(delete(PlanItemRecord)
+                              .where(PlanItemRecord.user_id == user_id, PlanItemRecord.job_family == family,
+                                     PlanItemRecord.resource_id == resource_id)
+                              .returning(PlanItemRecord.resource_id)).scalar_one_or_none()
+    if removed is not None:
+        audit.record(session, "plan.item_removed", user_id=user_id, target=("resource", resource_id),
+                     details={"job_family": family})
+        session.commit()
