@@ -3,11 +3,12 @@
 - DatabaseResults is the pipeline's results destination: save() replaces one posting's analysis
   (job_postings_analyses and its five lists) in one transaction; record_failure() excludes the
   posting while its text is unchanged.
-- select_batch() picks the next postings. Demand percentages need enough postings per role, not
-  all of them, so each role keeps at most PER_FAMILY analyzed postings first seen in the last
-  WINDOW_DAYS, spread across companies (about ±5 points on a percentage at 400). Only new or
-  changed postings cost an Agent call, and a posting with the same title and description as one
-  already analyzed is recorded as its duplicate instead.
+- select_batch() picks each run's postings: at most PER_ROLE new or changed postings per role, newest
+  first and spread across companies, from those first seen in the last WINDOW_DAYS. Agent cost per
+  run is therefore fixed (3 roles x PER_ROLE) however large the ingest grows, and every weekly run
+  adds the newest postings; demand statistics use the most recent analyses per role. Postings
+  already analyzed at their current text cost nothing, and a posting with the same title and
+  description as one already analyzed is recorded as its duplicate instead.
 """
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
@@ -34,7 +35,7 @@ from app.services import audit
 from app.services.job_posting_analysis_agent import AGENT_VERSION
 from app.services.job_posting_analysis_pipeline import focus_family
 
-PER_FAMILY = 400
+PER_ROLE = 50  # Agent calls per role per run (the workflow runs weekly)
 WINDOW_DAYS = 90
 
 # Output list -> table, and the item fields kept besides value and evidence.
@@ -142,17 +143,16 @@ class Plan:
     counts: Counter = field(default_factory=Counter)  # analyzed postings per role before this run
 
 
-def plan_batch(rows: Iterable[WindowPosting], *, per_family: int = PER_FAMILY) -> Plan:
-    """Choose the next postings to analyze. No database: select_batch() supplies the rows.
+def plan_batch(rows: Iterable[WindowPosting], *, per_role: int = PER_ROLE) -> Plan:
+    """Choose this run's postings. No database: select_batch() supplies the rows.
 
-    Postings analyzed at an older text are re-analyzed (they already hold a sample slot). New
-    postings fill each role up to per_family, one company at a time, newest first, so a company
-    with many openings can't fill the sample alone. An excluded posting is skipped while its
-    text is unchanged.
+    Each role gets per_role analyses: postings analyzed at an older text first (to refresh them),
+    then new postings one company at a time, newest first, so a company with many openings can't
+    take the whole budget. An excluded posting is skipped while its text is unchanged.
     """
     plan = Plan()
     holders: dict[str, uuid.UUID] = {}
-    stale: list[tuple[uuid.UUID, str]] = []
+    stale: dict[str, list[WindowPosting]] = defaultdict(list)
     candidates: dict[str, list[WindowPosting]] = defaultdict(list)
     for row in rows:
         family = focus_family(row.title)
@@ -162,20 +162,21 @@ def plan_batch(rows: Iterable[WindowPosting], *, per_family: int = PER_FAMILY) -
             plan.counts[family] += 1
             holders.setdefault(row.dedup_key, row.id)
             if row.analyzed_hash != row.content_hash:
-                stale.append((row.id, family))
+                stale[family].append(row)
         elif row.excluded_hash != row.content_hash:
             candidates[family].append(row)
 
     picked: dict[str, list[tuple[uuid.UUID, str]]] = {}
-    for family in sorted(candidates):
+    for family in sorted(set(candidates) | set(stale)):
+        refresh = sorted(stale[family], key=lambda row: (row.first_seen_at, row.id), reverse=True)[:per_role]
+        picked[family] = [(row.id, family) for row in refresh]
+        remaining = per_role - len(refresh)
         rank: Counter = Counter()
         ordered = []
         for row in sorted(candidates[family], key=lambda row: (row.first_seen_at, row.id), reverse=True):
             ordered.append((rank[row.company_slug], row))
             rank[row.company_slug] += 1
         ordered.sort(key=lambda pair: pair[0])  # stable: newest first within each round
-        remaining = per_family - plan.counts[family]
-        picked[family] = []
         for _, row in ordered:
             if row.dedup_key in holders:
                 plan.duplicates.append((row, holders[row.dedup_key]))
@@ -184,8 +185,7 @@ def plan_batch(rows: Iterable[WindowPosting], *, per_family: int = PER_FAMILY) -
                 holders[row.dedup_key] = row.id
                 remaining -= 1
 
-    # Refresh changed postings first, then alternate roles so a --max-jobs cut stays balanced.
-    plan.chosen = stale
+    # Alternate roles so a --max-jobs cut stays balanced.
     queues = [picked[family] for family in sorted(picked)]
     while any(queues):
         for queue in queues:
@@ -194,7 +194,7 @@ def plan_batch(rows: Iterable[WindowPosting], *, per_family: int = PER_FAMILY) -
     return plan
 
 
-def select_batch(session: Session, *, per_family: int = PER_FAMILY, window_days: int = WINDOW_DAYS,
+def select_batch(session: Session, *, per_role: int = PER_ROLE, window_days: int = WINDOW_DAYS,
                  now: datetime | None = None) -> Plan:
     """Read the window, record its duplicates (committed), and return the plan."""
     since = (now or datetime.now(UTC)) - timedelta(days=window_days)
@@ -211,7 +211,7 @@ def select_batch(session: Session, *, per_family: int = PER_FAMILY, window_days:
                # Cheap superset of focus_family(); the exact title check runs in plan_batch.
                or_(JobPosting.title.ilike("%engineer%"), JobPosting.title.ilike("%analyst%")))
     )
-    plan = plan_batch((WindowPosting(**row._asdict()) for row in session.execute(query)), per_family=per_family)
+    plan = plan_batch((WindowPosting(**row._asdict()) for row in session.execute(query)), per_role=per_role)
     for row, holder in plan.duplicates:
         exclude(session, row.id, "duplicate", row.content_hash, duplicate_of=holder)
     session.commit()

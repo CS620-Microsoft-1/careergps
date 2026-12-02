@@ -109,7 +109,7 @@ class JobAnalysisResultsPostgresTests(unittest.TestCase):
         self.add_posting(company="e", days_ago=120)  # outside the window
         self.add_posting("Recruiter", company="f")
 
-        plan = self.select(per_family=10)
+        plan = self.select(per_role=10)
         self.assertEqual([(uuid.UUID(new["id"]), "software_engineer")], plan.chosen)
         self.assertEqual({"software_engineer": 1}, dict(plan.counts))
         with self.Session() as session:
@@ -118,22 +118,22 @@ class JobAnalysisResultsPostgresTests(unittest.TestCase):
 
         # Next week: the chosen posting was analyzed, nothing changed, nothing costs a call.
         self.save(new)
-        self.assertEqual([], self.select(per_family=10).chosen)
+        self.assertEqual([], self.select(per_role=10).chosen)
         # A changed posting is refreshed; a changed failure is tried again.
         with self.Session() as session:
             session.execute(update(JobPosting).where(JobPosting.id.in_([uuid.UUID(done["id"]), uuid.UUID(failed["id"])]))
                             .values(content_hash="changed"))
             session.commit()
         self.assertEqual({uuid.UUID(done["id"]), uuid.UUID(failed["id"])},
-                         {posting_id for posting_id, _ in self.select(per_family=10).chosen})
+                         {posting_id for posting_id, _ in self.select(per_role=10).chosen})
 
-    def test_the_cap_counts_analyzed_postings_per_role(self) -> None:
+    def test_each_role_gets_its_budget_and_analyzed_postings_use_none(self) -> None:
         self.save(self.add_posting(company="a"))
         for company in "bcd":
             self.add_posting(company=company)
         self.add_posting("Data Analyst", company="e")
-        families = sorted(family for _, family in self.select(per_family=2).chosen)
-        self.assertEqual(["data_analyst", "software_engineer"], families)
+        families = sorted(family for _, family in self.select(per_role=2).chosen)
+        self.assertEqual(["data_analyst", "software_engineer", "software_engineer"], families)
 
     def test_a_weekly_run_end_to_end_with_a_fake_agent(self) -> None:
         # Descriptions hold the fake answer's evidence quotes, so the real content checks pass.
@@ -144,14 +144,13 @@ class JobAnalysisResultsPostgresTests(unittest.TestCase):
             pipeline = JobPostingAnalysisPipeline(ReadOnlyJobPostingSource(self.Session),
                                                   LocalJobAnalysisStore(Path(directory)), agent,
                                                   results.DatabaseResults(self.Session))
-            plan = self.select(per_family=4)
+            plan = self.select(per_role=4)
             counts = run_batch(pipeline, [str(posting_id) for posting_id, _ in plan.chosen], concurrency=3)
         self.assertEqual({"succeeded": 4}, dict(counts))
         self.assertEqual(4, len(agent.calls))
         self.assertEqual(4, self.scalar(select(func.count()).select_from(JobPostingAnalysis)))
         self.assertEqual(4, self.scalar(select(func.count()).select_from(JobAnalysisQualification)))
-        self.assertEqual([], self.select(per_family=4).chosen)  # the role is full; nothing new to pay for
-        self.assertEqual(1, len(self.select(per_family=5).chosen))
+        self.assertEqual(1, len(self.select(per_role=4).chosen))  # next run: only the one left over
 
     def test_run_summary_and_cascades(self) -> None:
         posting = self.add_posting()

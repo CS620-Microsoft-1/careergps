@@ -1,7 +1,7 @@
 """Discover source JP IDs read-only and consume the local analysis queue.
 
---sample is the weekly run (.github/workflows/ingest-postings.yml): choose new or changed
-focus-title postings up to the per-role sample (app/services/job_analysis_results.py), analyze
+--sample is the weekly run (.github/workflows/ingest-postings.yml): choose up to --per-role new or
+changed focus-title postings per role, newest first (app/services/job_analysis_results.py), analyze
 them with --concurrency Agent calls at a time, and save results to the database.
 """
 
@@ -160,7 +160,7 @@ def _run_sample(args: argparse.Namespace, pipeline: AnalysisQueue) -> int:
     try:
         pipeline.recover_interrupted()
         with SessionLocal() as session:
-            plan = job_analysis_results.select_batch(session, per_family=args.per_role, window_days=args.window_days)
+            plan = job_analysis_results.select_batch(session, per_role=args.per_role, window_days=args.window_days)
     except Exception:
         print("Could not choose the postings to analyze.", file=sys.stderr)
         return 1
@@ -205,7 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode.add_argument("--once", action="store_true", help="Process at most one queued request.")
     mode.add_argument(
         "--sample", action="store_true",
-        help="Weekly run: analyze new or changed focus-title postings up to the per-role sample.",
+        help="Weekly run: analyze up to --per-role new or changed focus-title postings per role.",
     )
     mode.add_argument(
         "--enqueue-only", action="store_true",
@@ -234,14 +234,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--scan-seconds", type=_positive_seconds, default=60.0,
         help="Seconds between read-only scans for new JP IDs (default: 60).",
     )
-    parser.add_argument("--per-role", type=_positive_int, default=400,
-                        help="--sample: analyzed postings kept per role in the window (default: 400).")
+    parser.add_argument("--per-role", type=_positive_int, default=50,
+                        help="--sample: Agent calls per role this run (default: 50).")
     parser.add_argument("--window-days", type=_positive_int, default=90,
                         help="--sample: postings first seen in this many days count (default: 90).")
     parser.add_argument("--concurrency", type=_positive_int, default=6,
                         help="--sample: Agent calls at a time (default: 6).")
     args = parser.parse_args(argv)
-    if not args.sample and (args.per_role != 400 or args.window_days != 90 or args.concurrency != 6):
+    if not args.sample and (args.per_role != 50 or args.window_days != 90 or args.concurrency != 6):
         parser.error("--per-role, --window-days and --concurrency require --sample")
     if not args.enqueue_only and (args.batch_size is not None or args.limit is not None):
         parser.error("--batch-size and --limit require --enqueue-only")

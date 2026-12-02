@@ -32,28 +32,28 @@ class PlanBatchTests(unittest.TestCase):
         plan = plan_batch([done])
         self.assertEqual(([], Counter({"software_engineer": 1})), (plan.chosen, plan.counts))
 
-    def test_changed_postings_are_refreshed_first_and_keep_their_slot(self) -> None:
+    def test_changed_postings_are_refreshed_first_within_the_budget(self) -> None:
         changed = posting(analyzed=True, analyzed_hash="old")
         new = posting()
-        plan = plan_batch([new, changed], per_family=1)
-        self.assertEqual([(changed.id, "software_engineer")], plan.chosen)  # the new one waits: the role is full
+        plan = plan_batch([new, changed], per_role=1)
+        self.assertEqual([(changed.id, "software_engineer")], plan.chosen)  # the new one waits for the next run
 
     def test_failures_and_duplicates_wait_until_their_text_changes(self) -> None:
         excluded = posting(excluded_hash="h1")
         changed_since = posting(excluded_hash="old")
         self.assertEqual([(changed_since.id, "software_engineer")], plan_batch([excluded, changed_since]).chosen)
 
-    def test_each_role_fills_up_to_its_cap(self) -> None:
+    def test_each_role_gets_its_budget_every_run(self) -> None:
         rows = [posting(company=f"c{index}") for index in range(5)] + [posting("Data Analyst") for _ in range(2)]
-        rows.append(posting(analyzed=True, analyzed_hash="h1"))  # one software slot already used
-        plan = plan_batch(rows, per_family=3)
-        self.assertEqual(Counter({"software_engineer": 2, "data_analyst": 2}),
+        rows.append(posting(analyzed=True, analyzed_hash="h1"))  # already analyzed: uses no budget
+        plan = plan_batch(rows, per_role=3)
+        self.assertEqual(Counter({"software_engineer": 3, "data_analyst": 2}),
                          Counter(family for _, family in plan.chosen))
 
     def test_companies_take_turns_newest_first(self) -> None:
         big = [posting(company="big", days_ago=days) for days in (1, 2, 3)]
         small = posting(company="small", days_ago=9)
-        chosen = [posting_id for posting_id, _ in plan_batch([*big, small], per_family=2).chosen]
+        chosen = [posting_id for posting_id, _ in plan_batch([*big, small], per_role=2).chosen]
         self.assertEqual([big[0].id, small.id], chosen)
 
     def test_roles_alternate_so_a_cut_stays_balanced(self) -> None:
@@ -71,11 +71,12 @@ class PlanBatchTests(unittest.TestCase):
         self.assertEqual({(copy_of_done.id, done.id), (second.id, first.id)},
                          {(row.id, holder) for row, holder in plan.duplicates})
 
-    def test_duplicates_of_analyzed_postings_are_found_even_when_the_role_is_full(self) -> None:
+    def test_duplicates_are_found_even_when_the_budget_is_spent(self) -> None:
         done = posting(key="same", analyzed=True, analyzed_hash="h1")
-        copy = posting(key="same")
-        plan = plan_batch([done, copy], per_family=1)
-        self.assertEqual([], plan.chosen)
+        copy = posting(key="same", days_ago=2)
+        newest = posting(days_ago=0)  # takes the only slot
+        plan = plan_batch([done, copy, newest], per_role=1)
+        self.assertEqual([(newest.id, "software_engineer")], plan.chosen)
         self.assertEqual([(copy.id, done.id)], [(row.id, holder) for row, holder in plan.duplicates])
 
 

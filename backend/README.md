@@ -792,9 +792,10 @@ then `python -m scripts.job_posting_analysis_worker --sample`, which:
    Postings analyzed at an older text are re-analyzed first.
 3. Records postings with the same lowercased title and description as one already analyzed (or
    chosen) as `duplicate` instead of analyzing them.
-4. Fills each role up to 400 analyzed postings in the window (`--per-role`), one company at a
-   time, newest first. Demand percentages need enough postings per role, not all of them: at 400
-   they are within about ±5 points, so Agent cost stays flat as the ingest grows.
+4. Gives each role a budget of 50 analyses per run (`--per-role`): changed postings first, then new
+   ones one company at a time, newest first. Agent cost is at most 150 calls a week however large
+   the ingest grows, and every run adds the newest postings; demand statistics should use the
+   most recent analyses per role (about 400 per role keeps a percentage within ±5 points).
 5. Analyzes the chosen postings `--concurrency` at a time (default 6), at most `--max-jobs` per run,
    and records one `job_analysis.ran` audit row with the counts.
 

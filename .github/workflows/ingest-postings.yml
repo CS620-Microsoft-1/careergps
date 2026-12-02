@@ -1,7 +1,7 @@
 name: Ingest job postings
 
 # Weekly refresh of the boards in backend/data/companies.yaml into the shared database, then
-# job-description analysis of the new or changed postings (up to 400 per role over 90 days).
+# job-description analysis of the newest new or changed postings (up to 50 per role per run).
 # Scheduled runs use the default branch (dev).
 on:
   schedule:
@@ -81,5 +81,5 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
 
-      # --max-jobs caps Agent calls per week; the first backlog clears over a few runs.
-      - run: python -m scripts.job_posting_analysis_worker --sample --max-jobs 600 --concurrency 6
+      # At most 50 Agent calls per role (150 in all) per run.
+      - run: python -m scripts.job_posting_analysis_worker --sample --per-role 50 --concurrency 6
