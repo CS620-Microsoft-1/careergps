@@ -140,6 +140,8 @@ def get_job_analysis_pipeline() -> JobPostingAnalysisPipeline:
     agent = FoundryJobPostingAnalysisService(
         endpoint=settings.job_analysis_project_endpoint,
         timeout_seconds=settings.job_analysis_timeout_seconds,
+        agent_name=settings.job_analysis_agent_name,
+        agent_version=settings.job_analysis_agent_version,
     )
     directory = settings.job_analysis_local_dir
     if not directory.is_absolute():
@@ -156,4 +158,5 @@ def get_job_analysis_pipeline() -> JobPostingAnalysisPipeline:
         ) from None
     # The local store is this run's queue; validated results are saved to the database.
     return JobPostingAnalysisPipeline(ReadOnlyJobPostingSource(SessionLocal), store, agent,
-                                      DatabaseResults(SessionLocal))
+                                      DatabaseResults(SessionLocal, agent_version=(
+                                          f"{settings.job_analysis_agent_name} {settings.job_analysis_agent_version}")))

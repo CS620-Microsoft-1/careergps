@@ -31,8 +31,12 @@ class Settings(BaseSettings):
 
     resources_project_endpoint: str | None = None
     resources_agent_name: str = "resources-agent"
-    # Independent endpoint for the existing job-analysis-agent, pinned to version 13.
+    # Foundry project hosting the job analysis Agent, and which saved Agent version to call. The output
+    # contract stays v13 whatever the version number; a recreated Agent starts at version 1
+    # (scripts/manage_job_analysis_agent.py).
     job_analysis_project_endpoint: str | None = None
+    job_analysis_agent_name: str = "job-analysis-agent"
+    job_analysis_agent_version: str = "13"
     # Local storage base; the JD factory appends v13 to isolate older output formats.
     # Source database access stays read-only.
     job_analysis_local_dir: Path = BACKEND_ROOT / "local_exports" / "job_analyses"

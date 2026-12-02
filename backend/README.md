@@ -716,7 +716,8 @@ Configure these independent JD settings using the placeholders in `.env.example`
 
 | Setting | Purpose |
 |---|---|
-| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Existing Foundry project hosting version 13 |
+| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Foundry project hosting the job analysis Agent |
+| `JOB_ANALYSIS_AGENT_NAME` / `JOB_ANALYSIS_AGENT_VERSION` | Saved Agent to call, default `job-analysis-agent` / `13`; the output contract is v13 either way |
 | `JOB_ANALYSIS_TIMEOUT_SECONDS` | Agent request timeout, default 600 |
 | `JOB_ANALYSIS_ADMIN_TOKEN` | Private server-only HTTP management token; blank disables submission |
 | `JOB_ANALYSIS_LOCAL_DIR` | Base directory; relative paths resolve from `backend/`, and the pipeline always adds `/v13` |
@@ -748,6 +749,14 @@ before switching; run offline tests first and start live processing only when re
 The queue survives restarts and permits one current attempt per posting. Failed refreshes
 retain the previous successful result. JSON writes use a temporary file and replacement;
 SQLite remains the committed source of truth during interruption recovery.
+
+### Recreating the Agent
+
+The Agent is defined in the repository: `app/prompts/job_analysis/instructions.md` plus the strict
+`app/schemas/job_posting_analysis_v13.json` format. `python -m scripts.manage_job_analysis_agent create`
+saves a new version in `JOB_ANALYSIS_PROJECT_ENDPOINT` (default model `gpt-6-luna`, medium reasoning);
+`... try --version N --count 3` analyzes a few already-analyzed postings and runs every check, writing
+nothing. Set `JOB_ANALYSIS_AGENT_VERSION` to the new version once it passes.
 
 ### Database results and the weekly run
 

@@ -157,6 +157,7 @@ class JobPostingsApiTests(unittest.TestCase):
                 settings = SimpleNamespace(
                     job_analysis_project_endpoint="https://example.test/project",
                     job_analysis_timeout_seconds=600.0,
+                    job_analysis_agent_name="job-analysis-agent", job_analysis_agent_version="13",
                     job_analysis_local_dir=configured_root,
                 )
                 fake = FakeAgent()
@@ -320,6 +321,7 @@ class JobPostingsApiTests(unittest.TestCase):
         settings = SimpleNamespace(
             job_analysis_project_endpoint="https://example.test/project",
             job_analysis_timeout_seconds=600,
+            job_analysis_agent_name="job-analysis-agent", job_analysis_agent_version="13",
             job_analysis_local_dir=self.directory,
         )
         for error in (sqlite3.OperationalError("secret path"), OSError("secret path")):

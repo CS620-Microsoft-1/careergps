@@ -290,6 +290,13 @@ class FoundryJobPostingAnalysisServiceTests(unittest.TestCase):
         self.addCleanup(self.module_patch.stop)
         self.service = FoundryJobPostingAnalysisService(ENDPOINT)
 
+    def test_calls_a_configured_agent_name_and_version(self) -> None:
+        # A recreated Agent starts at version 1; its output contract is still v13.
+        service = FoundryJobPostingAnalysisService(ENDPOINT, agent_name="job-analysis-agent", agent_version="1")
+        self.assertEqual(analysis_fixture(), service.analyze(posting_fixture()))
+        self.assertEqual({"type": "agent_reference", "name": "job-analysis-agent", "version": "1"},
+                         self.client.responses.create.call_args.kwargs["extra_body"]["agent_reference"])
+
     def test_sends_all_input_fields_and_uses_only_fixed_version_thirteen(self) -> None:
         posting = posting_fixture()
         before = deepcopy(posting)

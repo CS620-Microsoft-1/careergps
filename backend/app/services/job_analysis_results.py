@@ -98,8 +98,10 @@ def record_run(session: Session, counts: dict) -> None:
 class DatabaseResults:
     """The pipeline's results destination; each call uses its own short session."""
 
-    def __init__(self, session_factory: Callable[[], Session] | None = None) -> None:
+    def __init__(self, session_factory: Callable[[], Session] | None = None, *,
+                 agent_version: str = AGENT_VERSION) -> None:
         self._session_factory = session_factory
+        self.agent_version = agent_version  # stored on each result, e.g. "job-analysis-agent 1"
 
     def _session(self) -> Session:
         if self._session_factory is None:
@@ -110,7 +112,7 @@ class DatabaseResults:
 
     def save(self, posting: dict, data: dict) -> None:
         with self._session() as session:
-            save_result(session, posting, data, agent_version=AGENT_VERSION, analyzed_at=datetime.now(UTC))
+            save_result(session, posting, data, agent_version=self.agent_version, analyzed_at=datetime.now(UTC))
 
     def record_failure(self, posting: dict, message: str) -> None:
         with self._session() as session:
