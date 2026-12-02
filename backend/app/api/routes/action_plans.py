@@ -17,7 +17,7 @@ from app.schemas.action_plans import ActionPlanRequest, ActionPlanSuggestions
 from app.schemas.skill_gap_web import SkillGapRun
 from app.services.accounts import AccountService
 from app.services.action_plans.planner import ActionPlanner, get_action_planner
-from app.services.plans import LocalPlanStore, get_plan_store
+from app.services import plans
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
 from app.services.skill_gaps.transport import SkillGapConfigurationError
 from app.services.student_courses import list_taken
@@ -28,7 +28,7 @@ UNAVAILABLE = "Action plans are unavailable"
 
 
 def _prepare(request: ActionPlanRequest, user: User, db: Session, accounts: AccountService,
-             runs: SkillGapRunManager, store: LocalPlanStore) -> tuple[SkillGapRun, set[str], set[str]]:
+             runs: SkillGapRunManager) -> tuple[SkillGapRun, set[str], set[str]]:
     """The latest completed run and what the student already finished; HTTP errors otherwise."""
     saved = _saved_resume(user, accounts, request.job_family)
     try:
@@ -48,8 +48,8 @@ def _prepare(request: ActionPlanRequest, user: User, db: Session, accounts: Acco
     # What the student already finished never comes back as a suggestion.
     try:
         taken = {course.course_id for course in list_taken(db, user.id)}
-        done = {item["resource_id"] for item in store.items(user.id, request.job_family) if item["status"] == "done"}
-    except (SQLAlchemyError, OSError):
+        done = {item["resource_id"] for item in plans.items(db, user.id, request.job_family) if item["status"] == "done"}
+    except SQLAlchemyError:
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
     accounts.end_reads()  # the Agent call can take a while; don't hold a pooled connection
     return run, taken, done
@@ -61,10 +61,9 @@ def suggestions(request: ActionPlanRequest,
                 db: Session = Depends(get_db),
                 accounts: AccountService = Depends(get_account_service),
                 runs: SkillGapRunManager = Depends(get_skill_gap_run_manager),
-                store: LocalPlanStore = Depends(get_plan_store),
                 planner: ActionPlanner = Depends(get_action_planner),
                 ) -> ActionPlanSuggestions:
-    run, taken, done = _prepare(request, user, db, accounts, runs, store)
+    run, taken, done = _prepare(request, user, db, accounts, runs)
     try:
         return planner.suggest(run, mode=request.mode, university=user.university,
                                taken_course_ids=taken, done_resource_ids=done)
@@ -82,7 +81,6 @@ def suggestions_stream(request: ActionPlanRequest,
                        db: Session = Depends(get_db),
                        accounts: AccountService = Depends(get_account_service),
                        runs: SkillGapRunManager = Depends(get_skill_gap_run_manager),
-                       store: LocalPlanStore = Depends(get_plan_store),
                        planner: ActionPlanner = Depends(get_action_planner),
                        ) -> StreamingResponse:
     """Like /suggestions, but streams NDJSON: one {"type": "stage"} line per build stage, then a "result"
@@ -90,7 +88,7 @@ def suggestions_stream(request: ActionPlanRequest,
 
     Run and storage problems are still plain 404/409/503 responses, checked before streaming starts.
     """
-    run, taken, done = _prepare(request, user, db, accounts, runs, store)
+    run, taken, done = _prepare(request, user, db, accounts, runs)
     university = user.university
     events: queue.Queue[dict | None] = queue.Queue()
 

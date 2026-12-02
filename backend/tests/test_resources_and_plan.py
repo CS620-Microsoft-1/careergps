@@ -1,7 +1,8 @@
-"""Resource catalog filtering, the saved plan API and the overall match summary. No DB or network."""
-from pathlib import Path
-import tempfile
+"""Resource catalog filtering, the saved plan API and the overall match summary. No DB or network:
+the plan storage functions are replaced with FakePlans (tests/test_plans_postgres.py covers the table)."""
+from datetime import UTC, datetime
 import unittest
+from unittest.mock import MagicMock, patch
 import uuid
 
 from fastapi.testclient import TestClient
@@ -9,11 +10,12 @@ from fastapi.testclient import TestClient
 from app.api import deps
 from app.core.security import SupabaseTokenVerifier
 from app.main import app
-from app.services.plans import LocalPlanStore, get_plan_store
 from types import SimpleNamespace
 
+from app.services import plans
+from app.schemas.certifications import Certification
 from app.services.resources import (
-    certification_cost, family_skills, load_catalog, resources_for, school_details,
+    _certification, certification_cost, family_skills, load_catalog, resources_for, school_details,
 )
 from app.services.skill_gaps.match import summarize_match
 from tests.support import SUPABASE_URL, FakeJwks, make_token, new_signing_key
@@ -50,6 +52,17 @@ class ResourceCatalogTests(unittest.TestCase):
         for family in ("software_engineer", "data_analyst", "ai_engineer"):
             family_ids = [entry["id"] for entry in resources_for(family, None)]
             self.assertEqual(len(family_ids), len(set(family_ids)), family)
+
+    def test_certification_cost_text(self) -> None:
+        def meta(cost_usd: float | None) -> str:
+            item = Certification(id="c", name="C", provider="P", url="https://example.com", cost_usd=cost_usd,
+                                 cost_note="Included with Coursera Plus", level="beginner",
+                                 skills={"data_analyst": ["sql"]}, last_verified="2026-11-01")
+            return _certification(item, "data_analyst")["meta"]
+
+        self.assertEqual("Beginner · Included with Coursera Plus", meta(None))
+        self.assertEqual("Beginner · Free", meta(0))
+        self.assertEqual("Beginner · $150 · Included with Coursera Plus", meta(150))
 
     def test_catalog_skill_ids_exist(self) -> None:
         known = family_skills("software_engineer") | family_skills("data_analyst") | family_skills("ai_engineer")
@@ -118,16 +131,55 @@ class MatchSummaryTests(unittest.TestCase):
         self.assertIsNone(summarize_match({"skills": [_skill(None, 10), _skill(1.0, 0)]}))
 
 
+class FakePlans:
+    """In-memory stand-in for the app.services.plans functions, with the same status rules."""
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple, dict] = {}
+
+    def items(self, session, user_id, family):
+        return [dict(item) for (owner, item_family, _), item in self.rows.items() if (owner, item_family) == (user_id, family)]
+
+    def set_status(self, session, user_id, family, resource_id, status):
+        now = datetime.now(UTC).isoformat()
+        item = self.rows.setdefault((user_id, family, resource_id), {"resource_id": resource_id, "saved_at": now,
+                                                                     "done_at": None, "position": None})
+        item["status"] = status
+        item["done_at"] = (item["done_at"] or now) if status == "done" else None
+        return dict(item)
+
+    def save_suggested(self, session, user_id, family, steps, alongside):
+        now = datetime.now(UTC).isoformat()
+        for (owner, item_family, _), item in self.rows.items():
+            if (owner, item_family) == (user_id, family):
+                item["position"] = None
+        for resource_id in [*steps, *alongside]:
+            self.rows.setdefault((user_id, family, resource_id), {"resource_id": resource_id, "status": "saved",
+                                                                  "saved_at": now, "done_at": None, "position": None})
+        for index, resource_id in enumerate(steps, start=1):
+            self.rows[(user_id, family, resource_id)]["position"] = index
+        return self.items(session, user_id, family)
+
+    def remove(self, session, user_id, family, resource_id):
+        self.rows.pop((user_id, family, resource_id), None)
+
+    def install(self, test: unittest.TestCase) -> None:
+        for name in ("items", "set_status", "save_suggested", "remove"):
+            patcher = patch.object(plans, name, getattr(self, name))
+            patcher.start()
+            test.addCleanup(patcher.stop)
+
+
 class PlanApiTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temp = tempfile.TemporaryDirectory()
-        self.store = LocalPlanStore(Path(self.temp.name))
+        self.store = FakePlans()
+        self.store.install(self)
         key = new_signing_key()
         verifier = SupabaseTokenVerifier(SUPABASE_URL, jwks_client=FakeJwks(key))
         self.accounts = FakeAccountService()
         app.dependency_overrides[deps.get_account_service] = lambda: self.accounts
         app.dependency_overrides[deps.get_token_verifier] = lambda: verifier
-        app.dependency_overrides[get_plan_store] = lambda: self.store
+        app.dependency_overrides[deps.get_db] = lambda: MagicMock()
         self.client = TestClient(app)
         self.user_id = uuid.uuid4()
         self.headers = {"Authorization": f"Bearer {make_token(key, sub=str(self.user_id), email='ada@example.com')}"}
@@ -136,7 +188,6 @@ class PlanApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         app.dependency_overrides.clear()
-        self.temp.cleanup()
 
     def plan(self, family="data_analyst"):
         return self.client.get(f"/plan?job_family={family}", headers=self.headers).json()["items"]
@@ -195,7 +246,7 @@ class PlanApiTests(unittest.TestCase):
 
     def test_plans_are_per_student(self) -> None:
         self.client.put("/plan/items/sqlbolt", json={"job_family": "data_analyst"}, headers=self.headers)
-        self.assertEqual([], self.store.items(uuid.uuid4(), "data_analyst"))
+        self.assertEqual([], self.store.items(None, uuid.uuid4(), "data_analyst"))
 
 
 if __name__ == "__main__":

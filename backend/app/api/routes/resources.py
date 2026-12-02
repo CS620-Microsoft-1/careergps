@@ -15,8 +15,8 @@ from app.core.config import BACKEND_ROOT, get_settings
 from app.models import User
 from app.schemas.resources import Plan, PlanItem, PlanItemUpdate, ResourceList, SuggestedPlanSave
 from app.schemas.skill_gap_web import JobFamily
+from app.services import plans
 from app.services.accounts import AccountService
-from app.services.plans import LocalPlanStore, get_plan_store
 from app.services.resources import FAMILY_TO_CATALOG, resources_for
 from app.services.student_courses import record_done_course
 from app.services.resources_agent import rank_projects, recommend_projects
@@ -41,25 +41,22 @@ def list_resources(job_family: JobFamily, user: User = Depends(get_current_db_us
 
 @router.get("/plan", response_model=Plan)
 def read_plan(job_family: JobFamily, user: User = Depends(get_current_db_user),
-              store: LocalPlanStore = Depends(get_plan_store)) -> Plan:
+              db: Session = Depends(get_db)) -> Plan:
     # Hide saves for resources that left the catalog or belong to another school.
     available = {entry["id"] for entry in resources_for(job_family, user.university)}
-    items = [item for item in store.items(user.id, job_family) if item["resource_id"] in available]
+    items = [item for item in plans.items(db, user.id, job_family) if item["resource_id"] in available]
     return Plan(job_family=job_family, items=items)
 
 
 @router.put("/plan/items/{resource_id}", response_model=PlanItem)
 def save_plan_item(resource_id: str, data: PlanItemUpdate, user: User = Depends(get_current_db_user),
-                   store: LocalPlanStore = Depends(get_plan_store), db: Session = Depends(get_db)) -> PlanItem:
+                   db: Session = Depends(get_db)) -> PlanItem:
     """Save a resource to the plan, or mark it done ("done") or not done ("saved").
     A school course marked done is also recorded as taken (one way: undoing it keeps the record)."""
     entry = next((entry for entry in resources_for(data.job_family, user.university) if entry["id"] == resource_id), None)
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found for this role")
-    try:
-        item = PlanItem.model_validate(store.set_status(user.id, data.job_family, resource_id, data.status))
-    except OSError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Plan storage is unavailable") from None
+    item = PlanItem.model_validate(plans.set_status(db, user.id, data.job_family, resource_id, data.status))
     if data.status == "done" and entry["type"] == "school_course":
         record_done_course(db, user.id, resource_id, user.university)
     return item
@@ -67,27 +64,21 @@ def save_plan_item(resource_id: str, data: PlanItemUpdate, user: User = Depends(
 
 @router.put("/plan/suggested", response_model=Plan)
 def save_suggested_plan(data: SuggestedPlanSave, user: User = Depends(get_current_db_user),
-                        store: LocalPlanStore = Depends(get_plan_store)) -> Plan:
+                        db: Session = Depends(get_db)) -> Plan:
     """Add a whole suggested action plan: steps keep its order, and older plans' positions are cleared."""
     available = {entry["id"] for entry in resources_for(data.job_family, user.university)}
     missing = [resource_id for resource_id in [*data.steps, *data.alongside] if resource_id not in available]
     if missing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found for this role")
-    try:
-        items = store.save_suggested(user.id, data.job_family, data.steps, data.alongside)
-    except OSError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Plan storage is unavailable") from None
+    items = plans.save_suggested(db, user.id, data.job_family, data.steps, data.alongside)
     # Same filter as GET /plan: hide saves for resources that left the catalog.
     return Plan(job_family=data.job_family, items=[item for item in items if item["resource_id"] in available])
 
 
 @router.delete("/plan/items/{resource_id}", status_code=status.HTTP_204_NO_CONTENT)
 def remove_plan_item(resource_id: str, job_family: JobFamily, user: User = Depends(get_current_db_user),
-                     store: LocalPlanStore = Depends(get_plan_store)) -> None:
-    try:
-        store.remove(user.id, job_family, resource_id)
-    except OSError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Plan storage is unavailable") from None
+                     db: Session = Depends(get_db)) -> None:
+    plans.remove(db, user.id, job_family, resource_id)
 
 
 class ResourceRequest(BaseModel):

@@ -28,14 +28,26 @@ REGISTRY=ghcr.io/$(echo "$GHCR_OWNER" | tr '[:upper:]' '[:lower:]')   # ghcr nam
 API_IMAGE=$REGISTRY/careergps-api:$TAG
 WEB_IMAGE=$REGISTRY/careergps-web:$TAG
 
+# Only dev's latest commit is deployed: CI runs on pushes to dev, and a manual run must match it.
+# ALLOW_NON_DEV=1 overrides this for emergencies.
+if [[ -z ${GITHUB_ACTIONS:-} && -z ${ALLOW_NON_DEV:-} ]]; then
+  git fetch -q origin dev
+  if [[ $(git rev-parse HEAD) != $(git rev-parse origin/dev) ]] || ! git diff --quiet HEAD; then
+    echo "Refusing to deploy: check out the latest dev with no local changes (git checkout dev && git pull)." >&2
+    exit 1
+  fi
+fi
+
 for f in backend/.env frontend/.env; do [[ -f $f ]] || { echo "Missing $f" >&2; exit 1; }; done
 
 echo "==> Resource group and Container Apps environment"
-az provider register -n Microsoft.App --wait -o none
-az group show -n "$RG" -o none 2>/dev/null || az group create -n "$RG" -l "$LOCATION" -o none
-# No Log Analytics workspace (it bills per GB); live logs still work with `az containerapp logs show`.
-az containerapp env show -n "$ENV_NAME" -g "$RG" -o none 2>/dev/null ||
+# First run only. CI's deploy identity can't do these: it has Contributor on the resource group alone.
+if ! az containerapp env show -n "$ENV_NAME" -g "$RG" -o none 2>/dev/null; then
+  az provider register -n Microsoft.App --wait -o none
+  az group show -n "$RG" -o none 2>/dev/null || az group create -n "$RG" -l "$LOCATION" -o none
+  # No Log Analytics workspace (it bills per GB); live logs still work with `az containerapp logs show`.
   az containerapp env create -n "$ENV_NAME" -g "$RG" -l "$LOCATION" --logs-destination none -o none
+fi
 # App URLs are https://<app>.<environment domain>, known only once the environment exists.
 DOMAIN=$(az containerapp env show -n "$ENV_NAME" -g "$RG" --query properties.defaultDomain -o tsv)
 API_URL=${API_URL:-https://$API_APP.$DOMAIN}
@@ -72,10 +84,11 @@ done
 # backend/.env -> one secret per key (lowercase, dashes) and an env var that references it.
 # MIGRATION_DATABASE_URL is left out: migrations are run by the database owner, not the app.
 # shortcut: secret values pass as CLI arguments on this machine; use `--yaml` if that ever matters.
-SECRETS=() ENV_VARS=()
+SECRETS=() ENV_VARS=() DB_URL=
 while IFS= read -r -d '' pair; do
   key=${pair%%=*} name=$(echo "${pair%%=*}" | tr '[:upper:]_' '[:lower:]-')
   SECRETS+=("$name=${pair#*=}") ENV_VARS+=("$key=secretref:$name")
+  [[ $key == DATABASE_URL ]] && DB_URL=${pair#*=}
 done < <(python3 - "$WEB_URL" <<'PY'
 import sys
 settings = {}
@@ -90,6 +103,17 @@ settings["CORS_ORIGINS"] = sys.argv[1]
 sys.stdout.write("".join(f"{k}={v}\0" for k, v in settings.items()))
 PY
 )
+
+echo "==> Checking database migrations"
+# New code must not go live before its tables exist. The database owner applies migrations
+# (alembic upgrade head); this only reads the version, from inside the image being deployed.
+if ! CURRENT=$(DATABASE_URL=$DB_URL docker run --rm --platform linux/amd64 -e DATABASE_URL "$API_IMAGE" alembic current 2>&1) ||
+   [[ $CURRENT != *"(head)"* ]]; then
+  echo "Refusing to deploy: the database is not at this code's latest migration." >&2
+  echo "Ask the database owner to run 'alembic upgrade head', then deploy again. alembic said:" >&2
+  echo "$CURRENT" | tail -3 >&2
+  exit 1
+fi
 
 echo "==> API identity"
 # Express environments (Azure picks that mode itself) reject system-assigned identities, so the API
@@ -109,8 +133,14 @@ if [[ $(az containerapp show -n "$API_APP" -g "$RG" --query identity.type -o tsv
   az containerapp delete -n "$API_APP" -g "$RG" --yes -o none
 fi
 if az containerapp show -n "$API_APP" -g "$RG" -o none 2>/dev/null; then
+  OLD_IMAGE=$(az containerapp show -n "$API_APP" -g "$RG" --query "properties.template.containers[0].image" -o tsv)
   az containerapp secret set -n "$API_APP" -g "$RG" --secrets "${SECRETS[@]}" -o none
   az containerapp update -n "$API_APP" -g "$RG" --image "$API_IMAGE" --set-env-vars "${ENV_VARS[@]}" -o none
+  # A new image starts fresh with the new secrets; the same image needs a restart to read them.
+  if [[ $OLD_IMAGE == "$API_IMAGE" ]]; then
+    az containerapp revision restart -n "$API_APP" -g "$RG" \
+      --revision "$(az containerapp show -n "$API_APP" -g "$RG" --query properties.latestRevisionName -o tsv)" -o none
+  fi
 else
   # Exactly one replica: résumé analysis runs on a background thread, and plan/run stores use
   # in-process locks and local files, so scaling to zero or out would lose work.
@@ -141,7 +171,7 @@ Deployed $TAG
   Frontend: $WEB_URL
   API:      $API_URL
 
-First deploy only:
+Setup, needed once (skip if already done; the identity and URLs stay the same across deploys):
   1. Send the Foundry project owner the API's identity ($IDENTITY) and ask them to run:
        az role assignment create --assignee $PRINCIPAL_ID --role "Foundry User" --scope <Foundry resource ID>
   2. Supabase -> Authentication -> URL Configuration: Site URL $WEB_URL, add redirect URL $WEB_URL/**

@@ -4,12 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from app.api import deps
 from app.main import app
 from app.schemas.action_plans import ActionPlanSuggestions
 from app.services.action_plans.planner import get_action_planner
-from app.services.plans import get_plan_store
 from app.services.skill_gaps.runs import get_skill_gap_run_manager
 from tests.test_action_plan_planner import run
 from tests.test_skill_gap_authenticated_api import FakeAccounts, FakeVerifier, USER_ID
@@ -32,7 +32,7 @@ class FakeStore:
     def __init__(self, items=(), error: Exception | None = None):
         self._items, self.error = list(items), error
 
-    def items(self, user_id, family):
+    def items(self, session, user_id, family):
         if self.error:
             raise self.error
         return self._items
@@ -76,13 +76,16 @@ class RouteTestCase(unittest.TestCase):
         verifier = FakeVerifier({"owner-token": USER_ID})
         overrides = {deps.get_token_verifier: lambda: verifier, deps.get_account_service: lambda: self.accounts,
                      deps.get_db: lambda: None, get_skill_gap_run_manager: lambda: self.runs,
-                     get_plan_store: lambda: self.store, get_action_planner: lambda: self.planner}
+                     get_action_planner: lambda: self.planner}
         app.dependency_overrides.update(overrides)
         self.addCleanup(app.dependency_overrides.clear)
         taken = patch("app.api.routes.action_plans.list_taken",
                       return_value=[SimpleNamespace(course_id="cs_400")])
         self.list_taken = taken.start()
         self.addCleanup(taken.stop)
+        saved = patch("app.services.plans.items", self.store.items)
+        saved.start()
+        self.addCleanup(saved.stop)
         self.client = TestClient(app)
         self.addCleanup(self.client.close)
         self.headers = {"Authorization": "Bearer owner-token"}
@@ -123,7 +126,7 @@ class ActionPlanRouteTest(RouteTestCase):
         self.assertEqual(self.planner.calls, [])
 
     def test_storage_errors_are_503(self) -> None:
-        self.store.error = OSError("disk")
+        self.store.error = OperationalError("SELECT", {}, Exception("down"))
         self.assertEqual(self.post().status_code, 503)
         self.store.error = None
         self.planner.error = OSError("disk")
