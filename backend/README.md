@@ -1170,8 +1170,9 @@ Every Foundry Agent request (`responses.create`) writes one row to `agent_calls`
 (`run_id`), `status`, `error_type`, `latency_ms`, the four token counts and `cost_usd`. Prompts and
 answers are never stored; an error keeps only its class name.
 
-- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent and
-  the three Skill Gap groups (through `skill_gaps/transport.create_response`). A new call site must
+- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent, the
+  three Skill Gap groups (through `skill_gaps/transport.create_response`) and the action plan Agent
+  (with the Skill Gap run it plans from as `run_id`). A new call site must
   wrap its request: `agent_calls.call(name, version, client.responses.create, **kwargs)`.
   `tests/test_agent_calls.py` fails if any `responses.create(` in `app/` is called directly.
 - **Latency** is `responses.create` alone, not creating or deleting the conversation.

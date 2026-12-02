@@ -26,6 +26,7 @@ from app.schemas.action_plans import (
 )
 from app.schemas.resources import Resource
 from app.schemas.skill_gap_web import SkillGapRun
+from app.services import agent_calls
 from app.services.skill_gaps.storage import load, save_json
 from . import agent, rules
 from .candidates import (
@@ -102,7 +103,9 @@ class ActionPlanner:
             if cached is not None:
                 emit("cached")
                 return self._response(run, mode, "agent", cached.generated_at, cached.plans, candidates, gaps)
-            plans = self._agent_plans(payload, candidates, gaps, mode, emit) if candidates.items else None
+            # The Agent call is recorded in agent_calls with this Skill Gap run's id.
+            with agent_calls.bind_run(run.id):
+                plans = self._agent_plans(payload, candidates, gaps, mode, emit) if candidates.items else None
             if plans is not None:
                 record = _Cached(generated_at=_now(), plans=plans)
                 try:

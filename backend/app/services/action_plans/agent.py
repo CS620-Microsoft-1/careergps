@@ -6,6 +6,7 @@ when they change. No retries: the planner falls back to the rule plan instead.
 import json
 
 from app.core.config import ActionPlanSettings
+from app.services import agent_calls
 
 PROMPT = "Execute build_action_plan using your saved Instructions and response format. INPUT_JSON:\n"
 
@@ -39,7 +40,8 @@ def invoke(payload: dict, *, timeout_seconds: float = 90.0, settings: ActionPlan
             with project.get_openai_client(timeout=timeout_seconds, max_retries=0, **client_options) as client:
                 conversation = client.conversations.create()
                 try:
-                    response = client.responses.create(
+                    response = agent_calls.call(
+                        name, version, client.responses.create,
                         conversation=conversation.id,
                         input=[{"role": "user", "content": PROMPT + json.dumps(payload, ensure_ascii=False)}],
                         **request_options,

@@ -17,7 +17,7 @@ from app.schemas.action_plans import ActionPlanRequest, ActionPlanSuggestions
 from app.schemas.skill_gap_web import SkillGapRun
 from app.services.accounts import AccountService
 from app.services.action_plans.planner import ActionPlanner, get_action_planner
-from app.services import plans
+from app.services import agent_calls, plans
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
 from app.services.skill_gaps.transport import SkillGapConfigurationError
 from app.services.student_courses import list_taken
@@ -106,9 +106,12 @@ def suggestions_stream(request: ActionPlanRequest,
         finally:
             events.put(None)
 
+    # Bound here, in the request's context, so the Agent call in the thread is recorded with the student.
+    target = agent_calls.in_context(work)
+
     def lines() -> Iterator[str]:
         # If the student leaves, the thread still finishes and caches an Agent plan for next time.
-        threading.Thread(target=work, name="action-plan", daemon=True).start()
+        threading.Thread(target=target, name="action-plan", daemon=True).start()
         while (event := events.get()) is not None:
             yield _line(event)
 

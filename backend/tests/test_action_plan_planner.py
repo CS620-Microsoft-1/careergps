@@ -8,6 +8,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from app.core.config import ActionPlanSettings
+from app.services import agent_calls
 from app.schemas.skill_gap_web import SkillGapRun
 from app.services.action_plans.candidates import Picks, Sources
 from app.services.action_plans.planner import ActionPlanner
@@ -145,6 +146,20 @@ class AgentPathTest(PlannerTestCase):
             thread.join()
         self.assertEqual(len(agent.payloads), 1)
         self.assertEqual([result.source for result in results], ["agent", "agent"])
+
+
+class AgentCallRecordTest(PlannerTestCase):
+    def test_the_agent_call_is_bound_to_the_skill_gap_run(self) -> None:
+        seen = []
+        agent = FakeAgent()
+
+        def invoke(payload):
+            seen.append(agent_calls._run_id.get())
+            return agent(payload)
+
+        self.assertEqual(self.planner(invoke).suggest(run()).source, "agent")
+        self.assertEqual(seen, [UUID(RUN_ID)])
+        self.assertIsNone(agent_calls._run_id.get())  # unbound again afterwards
 
 
 class CacheWriteFailureTest(PlannerTestCase):

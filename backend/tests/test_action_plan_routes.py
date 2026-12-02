@@ -8,6 +8,7 @@ from sqlalchemy.exc import OperationalError
 
 from app.api import deps
 from app.main import app
+from app.services import agent_calls
 from app.schemas.action_plans import ActionPlanSuggestions
 from app.services.action_plans.planner import get_action_planner
 from app.services.skill_gaps.runs import get_skill_gap_run_manager
@@ -40,10 +41,11 @@ class FakeStore:
 
 class FakePlanner:
     def __init__(self, events: list, error: Exception | None = None):
-        self.events, self.error, self.calls = events, error, []
+        self.events, self.error, self.calls, self.users = events, error, [], []
 
     def suggest(self, run, **kwargs):
         self.events.append("suggest")
+        self.users.append(agent_calls.current_user_id())  # who an Agent call here would be recorded for
         self.calls.append((run, kwargs))
         if on_event := kwargs.get("on_event"):
             on_event({"type": "stage", "stage": "gaps", "gaps": [{"skill_id": "sql", "skill_name": "SQL"}]})
@@ -160,6 +162,10 @@ class ActionPlanStreamRouteTest(RouteTestCase):
         self.assertEqual(events[-1]["suggestions"]["skill_gap_run_id"], run().id)
         options = self.planner.calls[0][1]
         self.assertEqual((options["taken_course_ids"], options["done_resource_ids"]), ({"cs_400"}, {"p_done"}))
+
+    def test_the_worker_thread_keeps_the_student_for_agent_call_records(self) -> None:
+        self.stream()
+        self.assertEqual([str(user) for user in self.planner.users], [str(USER_ID)])
 
     def test_run_problems_are_plain_http_errors_before_streaming(self) -> None:
         self.runs.result = run("running")
