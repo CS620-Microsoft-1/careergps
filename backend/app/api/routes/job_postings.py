@@ -66,7 +66,7 @@ def request_job_analysis(
     body: JobPostingAnalysisRequest | None = Body(default=None),
     pipeline: JobPostingAnalysisPipeline = Depends(get_job_analysis_pipeline),
 ) -> dict:
-    """Analyze one JP; cloud data stays read-only and output is a local JSON export."""
+    """Analyze one JP; the source is read-only, and a validated result is saved to job_postings_analyses."""
     with _pipeline_errors():
         result = pipeline.analyze(job_posting_id, force=body.force if body else False)
     if result["status"] in ("queued", "running"):

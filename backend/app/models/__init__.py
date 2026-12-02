@@ -6,6 +6,7 @@ from app.models.destination import Destination
 from app.models.job_posting import IngestRun, JobPosting
 from app.models.job_posting_analysis import (
     JobAnalysisCompensation,
+    JobAnalysisExclusion,
     JobAnalysisCondition,
     JobAnalysisLocation,
     JobAnalysisQualification,
@@ -37,6 +38,7 @@ __all__ = [
     "JobAnalysisQualification",
     "JobAnalysisCondition",
     "JobAnalysisCompensation",
+    "JobAnalysisExclusion",
     "IngestRun",
     "JobPosting",
     "PlanItemRecord",

@@ -1,4 +1,9 @@
-"""Discover source JP IDs read-only and consume the local analysis queue."""
+"""Discover source JP IDs read-only and consume the local analysis queue.
+
+--sample is the weekly run (.github/workflows/ingest-postings.yml): choose new or changed
+focus-title postings up to the per-role sample (app/services/job_analysis_results.py), analyze
+them with --concurrency Agent calls at a time, and save results to the database.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +11,9 @@ import argparse
 import math
 import sys
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Protocol
 
 from app.services.local_job_analysis_store import LocalAnalysisStateError
@@ -21,6 +28,8 @@ class AnalysisQueue(Protocol):
     ) -> int: ...
 
     def process_next(self, *, focused_only: bool = False) -> dict[str, Any] | None: ...
+
+    def analyze(self, job_posting_id: str, *, focused_only: bool = False) -> dict[str, Any]: ...
 
 
 def _positive_int(value: str) -> int:
@@ -120,6 +129,60 @@ def run_worker(
         return 1
 
 
+def run_batch(pipeline: AnalysisQueue, job_ids: Sequence[str], *, concurrency: int) -> Counter:
+    """Analyze each posting once, concurrency at a time; count outcomes by status.
+
+    Each posting has its own local claim and lease, so parallel calls never share one. A lost
+    lease or an unexpected error counts as "error" and the rest of the batch continues.
+    """
+    if isinstance(concurrency, bool) or not isinstance(concurrency, int) or concurrency < 1:
+        raise ValueError("concurrency must be a positive integer.")
+    counts: Counter = Counter()
+    with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="jd-analysis") as pool:
+        futures = [pool.submit(pipeline.analyze, str(job_id), focused_only=True) for job_id in job_ids]
+        try:
+            for future in as_completed(futures):
+                try:
+                    counts[future.result()["status"]] += 1
+                except Exception:
+                    counts["error"] += 1
+        except KeyboardInterrupt:
+            # Running calls finish or release their claims; queued ones never start.
+            pool.shutdown(wait=True, cancel_futures=True)
+            raise
+    return counts
+
+
+def _run_sample(args: argparse.Namespace, pipeline: AnalysisQueue) -> int:
+    from app.db.session import SessionLocal
+    from app.services import job_analysis_results
+
+    try:
+        pipeline.recover_interrupted()
+        with SessionLocal() as session:
+            plan = job_analysis_results.select_batch(session, per_family=args.per_role, window_days=args.window_days)
+    except Exception:
+        print("Could not choose the postings to analyze.", file=sys.stderr)
+        return 1
+    chosen = plan.chosen[:args.max_jobs] if args.max_jobs is not None else plan.chosen
+    print(f"Already analyzed in the last {args.window_days} days: {dict(plan.counts)}; "
+          f"{len(plan.duplicates)} duplicates skipped; analyzing {len(chosen)} of {len(plan.chosen)} chosen.")
+    try:
+        counts = run_batch(pipeline, [job_id for job_id, _ in chosen], concurrency=args.concurrency)
+    except KeyboardInterrupt:
+        return 0
+    summary = {"chosen": len(plan.chosen), "attempted": len(chosen), "duplicates": len(plan.duplicates),
+               **{status: counts[status] for status in ("succeeded", "failed", "queued", "running", "error")}}
+    print(f"Done: {summary}")
+    try:
+        with SessionLocal() as session:
+            job_analysis_results.record_run(session, summary)
+    except Exception:
+        print("Could not record the run summary.", file=sys.stderr)
+    # Some invalid Agent answers are expected (recorded, not retried); errors or no success are not.
+    return 1 if counts["error"] or (chosen and not counts["succeeded"]) else 0
+
+
 def _load_settings() -> Any:
     """Delay configuration reads until the CLI is explicitly invoked."""
     from app.core.config import get_settings
@@ -141,6 +204,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--once", action="store_true", help="Process at most one queued request.")
     mode.add_argument(
+        "--sample", action="store_true",
+        help="Weekly run: analyze new or changed focus-title postings up to the per-role sample.",
+    )
+    mode.add_argument(
         "--enqueue-only", action="store_true",
         help="Enqueue missing focus-title jobs locally without calling the Agent.",
     )
@@ -154,7 +221,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument(
         "--max-jobs", type=_positive_int,
-        help="Maximum processing attempts per invocation, including failures (default: 3; --once: 1).",
+        help="Maximum processing attempts per invocation, including failures "
+             "(default: 3; --once: 1; --sample: every chosen posting).",
     )
     parser.add_argument(
         "--poll-seconds",
@@ -166,7 +234,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--scan-seconds", type=_positive_seconds, default=60.0,
         help="Seconds between read-only scans for new JP IDs (default: 60).",
     )
+    parser.add_argument("--per-role", type=_positive_int, default=400,
+                        help="--sample: analyzed postings kept per role in the window (default: 400).")
+    parser.add_argument("--window-days", type=_positive_int, default=90,
+                        help="--sample: postings first seen in this many days count (default: 90).")
+    parser.add_argument("--concurrency", type=_positive_int, default=6,
+                        help="--sample: Agent calls at a time (default: 6).")
     args = parser.parse_args(argv)
+    if not args.sample and (args.per_role != 400 or args.window_days != 90 or args.concurrency != 6):
+        parser.error("--per-role, --window-days and --concurrency require --sample")
     if not args.enqueue_only and (args.batch_size is not None or args.limit is not None):
         parser.error("--batch-size and --limit require --enqueue-only")
 
@@ -197,6 +273,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("The job analysis worker could not load its configuration.", file=sys.stderr)
         return 1
 
+    if args.sample:
+        return _run_sample(args, pipeline)
     return run_worker(
         pipeline, once=args.once, max_jobs=args.max_jobs if args.max_jobs is not None else 3,
         poll_seconds=args.poll_seconds, scan_seconds=args.scan_seconds,

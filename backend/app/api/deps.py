@@ -26,6 +26,7 @@ from app.services.job_posting_analysis_pipeline import (
     JobPostingAnalysisPipeline,
     ReadOnlyJobPostingSource,
 )
+from app.services.job_analysis_results import DatabaseResults
 from app.services.local_job_analysis_store import LocalJobAnalysisStore
 
 logger = logging.getLogger(__name__)
@@ -153,4 +154,6 @@ def get_job_analysis_pipeline() -> JobPostingAnalysisPipeline:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The local job analysis storage is unavailable.",
         ) from None
-    return JobPostingAnalysisPipeline(ReadOnlyJobPostingSource(SessionLocal), store, agent)
+    # The local store is this run's queue; validated results are saved to the database.
+    return JobPostingAnalysisPipeline(ReadOnlyJobPostingSource(SessionLocal), store, agent,
+                                      DatabaseResults(SessionLocal))
