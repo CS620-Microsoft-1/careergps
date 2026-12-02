@@ -32,8 +32,7 @@ class Settings(BaseSettings):
     resources_project_endpoint: str | None = None
     resources_agent_name: str = "resources-agent"
     # Foundry project hosting the job analysis Agent, and which saved Agent version to call. The output
-    # contract stays v13 whatever the version number; a recreated Agent starts at version 1
-    # (scripts/manage_job_analysis_agent.py).
+    # contract stays v13 whatever the version number; an Agent created in the Foundry portal starts at 1.
     job_analysis_project_endpoint: str | None = None
     job_analysis_agent_name: str = "job-analysis-agent"
     job_analysis_agent_version: str = "13"

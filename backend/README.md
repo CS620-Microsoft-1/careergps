@@ -750,14 +750,6 @@ The queue survives restarts and permits one current attempt per posting. Failed 
 retain the previous successful result. JSON writes use a temporary file and replacement;
 SQLite remains the committed source of truth during interruption recovery.
 
-### Recreating the Agent
-
-The Agent is defined in the repository: `app/prompts/job_analysis/instructions.md` plus the strict
-`app/schemas/job_posting_analysis_v13.json` format. `python -m scripts.manage_job_analysis_agent create`
-saves a new version in `JOB_ANALYSIS_PROJECT_ENDPOINT` (default model `gpt-6-luna`, medium reasoning);
-`... try --version N --count 3` analyzes a few already-analyzed postings and runs every check, writing
-nothing. Set `JOB_ANALYSIS_AGENT_VERSION` to the new version once it passes.
-
 ### Database results and the weekly run
 
 A validated result is saved to `job_postings_analyses` and its five lists in one transaction
