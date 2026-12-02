@@ -32,6 +32,9 @@ pooler (port 6543): the session pooler (port 5432) allows only 15 connections fo
 running backend holds some of them even when idle. `CORS_ORIGINS` can stay
 as `http://localhost:3000`. Set `SUPABASE_URL` to `https://<project-ref>.supabase.co` (the project ref
 is the part after `postgres.` in `DATABASE_URL`); without it, endpoints that need login return 503.
+`SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings → API Keys: the secret key) is only needed
+to delete accounts; without it `DELETE /me` returns 503. It bypasses every security rule, so it stays
+in `backend/.env`: never in a `NEXT_PUBLIC_*` variable, a log or a commit. Ask Abanish for it privately.
 Then check:
 
 ```bash
@@ -253,7 +256,7 @@ app/
 │   ├── deps.py              # get_db, get_current_user (token), get_current_db_user (token + users row)
 │   └── routes/
 │       ├── health.py        # GET /health, GET /health/db
-│       ├── me.py            # POST /me, GET /me, PATCH /me, GET /me/resume, POST /me/resumes
+│       ├── me.py            # POST /me, GET /me, PATCH /me, DELETE /me, GET /me/resume, POST /me/resumes
 │       ├── resumes.py       # POST /resumes/analyze, /analyze/stream (no persistence)
 │       └── student_courses.py  # /me/courses: courses the student has taken, résumé suggestions
 ├── db/
@@ -316,6 +319,7 @@ uvicorn app.main:app --reload --port 8010   # if port 8000 is already in use
 | `POST /me` | Finish onboarding: creates the `users` row, the first confirmed résumé and the destination for `target_role`. **403** until the email is confirmed, **409** if it exists |
 | `GET /me` | `{user}` for the logged-in account; `null` until onboarding is finished. Syncs `primary_email` with the token |
 | `PATCH /me` | Change the name (`first_name`, `last_name`), `university` or goal (`target_role`, `experience_level`, `graduation_year`, `preferred_location`). **403** until onboarding is finished |
+| `DELETE /me` | Permanently delete the account (hard delete, no grace period); **204**. Works before onboarding is finished too. See [Deleting an account](#deleting-an-account). **503** without `SUPABASE_SERVICE_ROLE_KEY`, **502** if Supabase refuses or can't be reached (nothing was deleted; retry) |
 | `GET /me/resume` | The résumé a destination uses (`original_filename`, `file_type`, `classification`): `?job_family=`, or the target role's by default. **404** if none |
 | `POST /me/resumes` | Save a confirmed résumé; the destination for `job_family` uses it from now on (added if new). Fills empty contact fields on `users`. Earlier versions are kept |
 | `GET /me/resumes` | Every version, newest first; `destinations` lists the roles that use each one |
@@ -352,6 +356,28 @@ Supabase Auth settings (dashboard, not migrations; record any change here):
 - `Depends(get_current_db_user)`: also requires the `users` row; **403** until onboarding is finished.
   Use this for everything else.
 - Never log tokens.
+
+### Deleting an account
+
+`DELETE /me` (`services/account_deletion.py`) runs in this order, so a failure leaves something the
+student can retry:
+
+1. Read the account's skill-gap run ids (the next step removes those rows).
+2. Delete the Supabase Auth user through the Admin API with `SUPABASE_SERVICE_ROLE_KEY`. If this fails,
+   nothing has changed (**502**). A 404 counts as done: the user is already gone.
+3. The database cascades from `auth.users`: `users`, résumés and their child rows, destinations,
+   taken courses, plan items, skill-gap runs and results, and `audit_log` rows. `agent_calls` rows stay
+   with `user_id` set to null (they only count latency and cost).
+4. Cancel the account's queued or running skill-gap runs in this process. Each one stops at its next
+   checkpoint and writes nothing more.
+5. Remove its files in `local_results/` (`services/local_user_data.py`): a plan file left from before
+   `plan_items`, run folders, cached Agent responses, and project picks, certifications and action plans per run.
+
+Steps 4 and 5 only log a warning if they fail: the account is already gone, and the files are caches.
+
+Known limit: an Agent call already in flight when the account is deleted (for example project picks
+on Resources, which take tens of seconds) still finishes and can save one cache file in
+`local_results/` afterwards. It holds no account id and nothing reads it again.
 
 New endpoints go in their own router under `app/api/routes/` and are registered in `app/main.py`.
 Use `db: Session = Depends(get_db)` for database access; keep business logic out of the route
@@ -925,8 +951,8 @@ The unrelated existing résumé tests are unchanged.
   `resume_id` that role is matched against; several roles can use the same résumé, and a résumé in
   use can't be deleted. `users.target_role` selects the destination the app shows.
 - The `users.id → auth.users` foreign key exists only in the migration; `migrations/env.py` stops
-  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model
-  (`plan_items` exists only in migrations): write table drops by hand.
+  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model:
+  write table drops by hand.
 - `POST /me` reads `auth.users` (`email_confirmed_at` and `created_at`, the terms consent time)
   directly. That works with the `postgres` role used now; a limited database role for the backend
   will need `SELECT` on `auth.users`, or those two columns.
@@ -1154,7 +1180,7 @@ What is recorded:
 | `account.created`, `account.updated` (field names), `account.email_synced` | `AccountService` |
 | `resume.added`, `destination.resume_selected` | `AccountService.add_resume` / `use_resume` |
 | `course.marked_taken` (only when new), `course.unmarked_taken` | `student_courses` |
-| `plan.item_saved`, `plan.item_removed` | `LocalPlanStore` (separate transaction) |
+| `plan.item_saved`, `plan.item_removed` (only when a row was removed) | `services/plans.py` |
 | `skill_gap.run_created`, `skill_gap.run_completed` | `DbRunStore` |
 | `catalog.seeded` (counts per table) | `scripts/seed_catalog.py` |
 | `resume.children_rebuilt` (row counts) | `scripts/backfill_resume_children.py` |
@@ -1162,7 +1188,7 @@ What is recorded:
 
 A new write method must call `audit.record` and be added to `RECORDING` in `tests/test_audit.py`,
 or be listed in `NOT_RECORDING` with the reason. That test fails for any unlisted method that
-commits or saves a plan file.
+commits.
 
 ```sql
 -- One student's timeline, newest first

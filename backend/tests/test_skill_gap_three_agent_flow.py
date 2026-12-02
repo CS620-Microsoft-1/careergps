@@ -25,7 +25,6 @@ from app.api import deps
 from app.api.routes import resources as resource_routes
 from app.main import app
 from app.services.certifications.recommender import CertificationRecommender, get_certification_recommender
-from app.services.plans import LocalPlanStore, get_plan_store
 from app.services.resources_agent import rank_projects
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
 from app.services.skill_gaps.schema import build_schema
@@ -35,6 +34,7 @@ from app.services.skill_gaps.transport import SkillGapConfigurationError
 from tests.skill_gap_fixtures import (
     CONFIRMED_AT, RESUME_ID, USER_ID, absent_response, group_settings, reviewed_resume,
 )
+from tests.test_resources_and_plan import FakePlans
 from tests.test_skill_gap_authenticated_api import FakeAccounts, FakeVerifier
 
 
@@ -74,14 +74,13 @@ class ThreeAgentFullFlowTests(unittest.TestCase):
         self.all_started = Event()
         self.barrier = None
         self.manager = self.new_manager()
-        self.plan_store = LocalPlanStore(self.root / "plans")
+        FakePlans().install(self)
         self.recommender = CertificationRecommender()
         verifier = FakeVerifier({"owner-token": USER_ID, "other-token": self.other})
         app.dependency_overrides[deps.get_token_verifier] = lambda: verifier
         app.dependency_overrides[deps.get_account_service] = lambda: self.accounts
         app.dependency_overrides[get_skill_gap_run_manager] = lambda: self.manager
         app.dependency_overrides[get_certification_recommender] = lambda: self.recommender
-        app.dependency_overrides[get_plan_store] = lambda: self.plan_store
         self.patches = [
             patch.object(resource_routes, "PROJECT_PICKS_DIR", self.root / "projects"),
             patch.object(resource_routes, "get_settings", return_value=SimpleNamespace(

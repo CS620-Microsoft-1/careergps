@@ -1,10 +1,10 @@
 """The audit log: what each write records, where the record goes, and that every write method records."""
+from datetime import UTC, datetime
 import inspect
 import re
-import tempfile
+from types import SimpleNamespace
 import unittest
 import uuid
-from pathlib import Path
 from unittest.mock import MagicMock
 
 from app.core.config import BACKEND_ROOT
@@ -15,11 +15,6 @@ from app.services.skill_gaps import run_store
 from scripts import backfill_resume_children, seed_catalog
 
 USER = uuid.UUID("11111111-1111-1111-1111-111111111111")
-
-
-class FailingWriter:
-    def write(self, row):
-        raise ConnectionError("database down")
 
 
 class RecordTests(unittest.TestCase):
@@ -57,31 +52,28 @@ class RecordTests(unittest.TestCase):
         self.assertIsNone(session.add.call_args.args[0].user_id)
 
 
-class DetachedTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.writer = audit.MemoryWriter()
-        audit.use_writer(self.writer)
-        self.addCleanup(audit.use_writer, audit.MemoryWriter())
+class PlanTests(unittest.TestCase):
+    """The real plan functions, with a mock session: each adds its audit row before committing."""
 
-    def test_a_failed_write_is_logged_not_raised(self) -> None:
-        audit.use_writer(FailingWriter())
-        with self.assertLogs("app.services.audit", "WARNING") as logs:
-            audit.record_detached("plan.item_saved", user_id=USER)
-        self.assertNotIn("database down", "".join(logs.output))
+    def test_saving_records_the_role_and_status(self) -> None:
+        session = MagicMock()
+        session.execute.return_value.scalar_one.return_value = SimpleNamespace(
+            resource_id="uw-cs-400", status="done", saved_at=datetime.now(UTC), done_at=datetime.now(UTC))
+        plans.set_status(session, USER, "data_analyst", "uw-cs-400", "done")
+        [row] = [call.args[0] for call in session.add.call_args_list]
+        self.assertEqual(("plan.item_saved", {"job_family": "data_analyst", "status": "done"}), (row.action, row.details))
+        self.assertEqual((USER, "resource", "uw-cs-400"), (row.user_id, row.target_type, row.target_id))
+        session.commit.assert_called_once_with()
 
-    def test_plan_writes_record_saves_and_real_removals_only(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            store = plans.LocalPlanStore(Path(directory))
-            store.set_status(USER, "data_analyst", "uw-cs-400", "saved")
-            store.set_status(USER, "data_analyst", "uw-cs-400", "done")
-            store.remove(USER, "data_analyst", "uw-cs-400")
-            store.remove(USER, "data_analyst", "uw-cs-400")  # nothing left to remove
-        self.assertEqual([("plan.item_saved", {"job_family": "data_analyst", "status": "saved"}),
-                          ("plan.item_saved", {"job_family": "data_analyst", "status": "done"}),
-                          ("plan.item_removed", {"job_family": "data_analyst"})],
-                         [(row["action"], row["details"]) for row in self.writer.rows])
-        self.assertEqual({USER}, {row["user_id"] for row in self.writer.rows})
-        self.assertEqual({("resource", "uw-cs-400")}, {(row["target_type"], row["target_id"]) for row in self.writer.rows})
+    def test_remove_records_only_when_a_row_was_removed(self) -> None:
+        session = MagicMock()
+        session.execute.return_value.scalar_one_or_none.return_value = None
+        plans.remove(session, USER, "data_analyst", "uw-cs-400")
+        session.add.assert_not_called()
+        session.execute.return_value.scalar_one_or_none.return_value = "uw-cs-400"
+        plans.remove(session, USER, "data_analyst", "uw-cs-400")
+        self.assertEqual(("plan.item_removed", {"job_family": "data_analyst"}),
+                         (session.add.call_args.args[0].action, session.add.call_args.args[0].details))
 
 
 class AccountServiceTests(unittest.TestCase):
@@ -122,12 +114,12 @@ class CoursesTests(unittest.TestCase):
         self.assertEqual("course.unmarked_taken", session.add.call_args.args[0].action)
 
 
-# Every method that writes the database or the plan files, and the reason the others need no record.
+# Every method that writes the database, and the reason the others need no record.
 RECORDING = {
     accounts.AccountService.create_account, accounts.AccountService.update_account,
     accounts.AccountService.add_resume, accounts.AccountService.use_resume, accounts.AccountService.sync_email,
     student_courses.mark_taken, student_courses.unmark_taken,
-    plans.LocalPlanStore.set_status, plans.LocalPlanStore.remove,
+    plans.set_status, plans.remove,
     run_store.DbRunStore.create, run_store.DbRunStore.complete,
     ingest.ingest, seed_catalog.seed, backfill_resume_children.backfill,
 }
@@ -138,19 +130,18 @@ NOT_RECORDING = {
     "DbRunStore.save_state": "run progress; creation and completion are recorded",
     "JsonRunStore.save_state": "local run files for development; the API uses DbRunStore",
     "DatabaseSink.write": "writes agent_calls itself",
-    "DatabaseWriter.write": "writes audit_log itself",
     "main": "a script's entry point; the function it calls records",
 }
-_WRITES = re.compile(r"\.commit\(\)|session\.begin\(\)|save_json\(")
+_WRITES = re.compile(r"\.commit\(\)|session\.begin\(\)")
 
 
 class CoverageTests(unittest.TestCase):
     def test_listed_write_methods_record(self) -> None:
         for method in RECORDING:
             source = inspect.getsource(method)
-            self.assertRegex(source, r"audit\.record(_detached)?\(", method.__qualname__)
+            self.assertRegex(source, r"audit\.record\(", method.__qualname__)
 
-    def test_every_database_or_plan_write_is_listed(self) -> None:
+    def test_every_database_write_is_listed(self) -> None:
         """A new method that commits must record (and be added to RECORDING) or say why not."""
         listed = {method.__qualname__ for method in RECORDING} | set(NOT_RECORDING)
         files = [BACKEND_ROOT / "app/services/accounts.py", BACKEND_ROOT / "app/services/student_courses.py",

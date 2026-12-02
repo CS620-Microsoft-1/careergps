@@ -1,0 +1,44 @@
+name: Ingest job postings
+
+# Weekly refresh of the boards in backend/data/companies.yaml into the shared database.
+# Scheduled runs use the default branch (dev).
+on:
+  schedule:
+    - cron: "0 10 * * 1"  # Mondays 10:00 UTC (4–5 am in Madison)
+  workflow_dispatch:      # run now from the Actions tab
+
+concurrency:
+  group: ingest-postings
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: python -m pip install -r requirements.txt
+
+      # Same settings as the deployed API; the script only uses DATABASE_URL.
+      - name: Write .env
+        env:
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+        run: |
+          test -n "$BACKEND_ENV" || { echo "BACKEND_ENV secret is missing"; exit 1; }
+          printf '%s\n' "$BACKEND_ENV" > .env
+
+      # Fails only when every board failed; one broken board is printed as "error" and skipped.
+      - run: python -m scripts.ingest_postings
