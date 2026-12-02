@@ -1,9 +1,10 @@
 """Remove everything one user left in backend/local_results (account deletion).
 
 The database cascade from auth.users cannot reach these files, so account deletion calls this after
-the user is gone. What is kept locally, and how it is named:
+the user is gone. (Saved plans are in plan_items now and go with the cascade.) What is kept locally,
+and how it is named:
 
-- plans/<user uuid>.json                                   saved resources (LocalPlanStore)
+- plans/<user uuid>.json                                   saved resources before plan_items; removed if still there
 - web_skill_gaps/<run id>/                                 each skill-gap run's inputs and Agent output
 - web_skill_gaps/_branch_cache/.../<hash of user id>/      cached Agent responses (both cache formats)
 - project_recommendations/<run id>.json                    project picks per run
@@ -19,7 +20,6 @@ import shutil
 from uuid import UUID
 
 from app.core.config import BACKEND_ROOT
-from app.services.plans import LocalPlanStore, get_plan_store
 from app.services.skill_gaps.branch_cache import BranchCache
 from app.services.skill_gaps.entry_level_cache import EntryLevelBranchCache
 from app.services.skill_gaps.run_store import delete_run_folders
@@ -64,9 +64,8 @@ def delete_local_user_data(user_id: UUID | str, run_ids: Iterable[UUID | str],
     runs = sorted({_run_hex(run_id) for run_id in run_ids})
     root = Path(root).resolve()
 
-    # The app-wide plan store shares its lock with live requests; a test root gets its own store.
-    plans = get_plan_store() if root == LOCAL_RESULTS_ROOT.resolve() else LocalPlanStore(root / "plans")
-    plan_files = int(plans.delete_user(user))
+    # Only from before plans moved to plan_items: nothing writes this file any more.
+    plan_files = int(_remove(root / "plans" / f"{user}.json"))
 
     skill_gaps = root / "web_skill_gaps"
     run_folders = delete_run_folders(skill_gaps, runs)

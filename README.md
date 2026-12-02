@@ -16,9 +16,9 @@ and turns them into an action plan.
 | Skill-gap analysis: résumé evidence scored against market demand, with a demand-weighted match score | Working (runs are local JSON on the backend host) |
 | Destinations: compare one résumé against several target roles | Working |
 | Resources: courses, student orgs, certifications and projects matched to each gap; mark UW courses as taken | Working (catalog in the database) |
-| Action plan: saved resources in order, biggest gap first | Working (plans are local JSON on the backend host) |
+| Action plan: saved resources in order, biggest gap first | Working (plans in the `plan_items` table) |
 | Ask CareerGPS Copilot | Planned |
-| `plan_items` and `skill_gap_runs` tables | Migrated, not yet used by the API |
+| `skill_gap_runs` tables | Migrated, not yet used by the API |
 
 The analysis runs as four agents in order: **Student Profile → Market Intelligence → Gap Analysis → Action**.
 

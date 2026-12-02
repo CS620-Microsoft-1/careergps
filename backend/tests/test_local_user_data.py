@@ -5,7 +5,6 @@ import unittest
 import uuid
 
 from app.services.local_user_data import LocalDeletionReport, delete_local_user_data
-from app.services.plans import LocalPlanStore
 from app.services.skill_gaps.branch_cache import BranchCache
 from app.services.skill_gaps.entry_level_cache import EntryLevelBranchCache
 from app.services.skill_gaps.run_store import delete_run_folders
@@ -25,10 +24,9 @@ class LocalUserDataTests(unittest.TestCase):
 
     def _seed(self, user: uuid.UUID, run: str) -> list[Path]:
         """Every kind of local file a user can have, with one skill-gap run."""
-        LocalPlanStore(self.root / "plans").set_status(user, "software_engineer", "res-1", "saved")
         cache_dir = self.root / "web_skill_gaps" / "_branch_cache"
         return [
-            self.root / "plans" / f"{user}.json",
+            _write(self.root / "plans" / f"{user}.json"),  # left from before plan_items
             _write(self.root / "web_skill_gaps" / run / "status.json"),
             _write(BranchCache(cache_dir).owner_folder(str(user)) / "entry.json"),
             _write(EntryLevelBranchCache(cache_dir).owner_folder(str(user)) / "entry.json"),
@@ -79,13 +77,6 @@ class StoreDeleteMethodTests(unittest.TestCase):
         self._temp = tempfile.TemporaryDirectory()
         self.root = Path(self._temp.name).resolve()
         self.addCleanup(self._temp.cleanup)
-
-    def test_plan_store_delete_user(self) -> None:
-        store, user = LocalPlanStore(self.root), uuid.uuid4()
-        store.set_status(user, "data_analyst", "res-1", "done")
-        self.assertTrue(store.delete_user(user))
-        self.assertEqual([], store.items(user, "data_analyst"))
-        self.assertFalse(store.delete_user(user))
 
     def test_run_folders_reject_non_run_ids_before_deleting(self) -> None:
         run = uuid.uuid4().hex
