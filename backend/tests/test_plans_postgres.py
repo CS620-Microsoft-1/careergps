@@ -95,6 +95,39 @@ class PlansPostgresTests(unittest.TestCase):
         self.assertEqual(["sqlbolt"], [item["resource_id"] for item in self.items("software_engineer")])
         self.assertEqual([], self.items(user_id=self.add_user()))
 
+    def suggest(self, steps, alongside=()):
+        with self.Session() as session:
+            return plans.save_suggested(session, self.user_id, "data_analyst", list(steps), list(alongside))
+
+    def positions(self):
+        return {item["resource_id"]: item["position"] for item in self.items()}
+
+    def test_a_suggested_plan_numbers_its_steps_in_order(self) -> None:
+        returned = self.suggest(["mode-sql-tutorial", "sqlbolt"], ["club"])
+        self.assertEqual({"mode-sql-tutorial": 1, "sqlbolt": 2, "club": None}, self.positions())
+        self.assertEqual(returned, self.items())
+        self.assertEqual({"saved"}, {item["status"] for item in returned})
+        self.assertIsNone(self.set("club", "saved")["position"])  # a single save sets none
+
+    def test_a_new_suggested_plan_clears_the_old_positions(self) -> None:
+        # Review on PR #58: plan A's x, y must not stay ahead after plan B is added.
+        self.suggest(["x", "y"])
+        self.set("by_gap", "saved")
+        self.suggest(["z", "w"])
+        self.assertEqual({"x": None, "y": None, "by_gap": None, "z": 1, "w": 2}, self.positions())
+
+    def test_a_suggested_plan_keeps_done_items_done_and_done_keeps_the_position(self) -> None:
+        done = self.set("sqlbolt", "done")
+        self.suggest(["sqlbolt", "x"])
+        item = next(item for item in self.items() if item["resource_id"] == "sqlbolt")
+        self.assertEqual(("done", done["done_at"], done["saved_at"], 1),
+                         (item["status"], item["done_at"], item["saved_at"], item["position"]))
+        self.assertEqual(2, self.set("x", "done")["position"])
+        with self.engine.connect() as connection:
+            actions = connection.execute(text("SELECT action FROM audit_log WHERE user_id = :id"),
+                                         {"id": self.user_id}).scalars().all()
+        self.assertEqual(1, actions.count("plan.suggested_saved"))
+
     def test_database_rules(self) -> None:
         self.set("sqlbolt", "done")
         with self.engine.connect() as connection:
@@ -103,6 +136,9 @@ class PlansPostgresTests(unittest.TestCase):
             connection.rollback()
             with self.assertRaises(IntegrityError):
                 connection.execute(text("UPDATE plan_items SET job_family = 'chef'"))
+            connection.rollback()
+            with self.assertRaises(IntegrityError):
+                connection.execute(text("UPDATE plan_items SET position = 0"))
             connection.rollback()
         with self.engine.begin() as connection:  # deleting the account deletes its plan
             connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": self.user_id})

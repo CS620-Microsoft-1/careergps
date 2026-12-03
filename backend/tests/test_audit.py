@@ -58,11 +58,21 @@ class PlanTests(unittest.TestCase):
     def test_saving_records_the_role_and_status(self) -> None:
         session = MagicMock()
         session.execute.return_value.scalar_one.return_value = SimpleNamespace(
-            resource_id="uw-cs-400", status="done", saved_at=datetime.now(UTC), done_at=datetime.now(UTC))
+            resource_id="uw-cs-400", status="done", saved_at=datetime.now(UTC), done_at=datetime.now(UTC),
+            position=None)
         plans.set_status(session, USER, "data_analyst", "uw-cs-400", "done")
         [row] = [call.args[0] for call in session.add.call_args_list]
         self.assertEqual(("plan.item_saved", {"job_family": "data_analyst", "status": "done"}), (row.action, row.details))
         self.assertEqual((USER, "resource", "uw-cs-400"), (row.user_id, row.target_type, row.target_id))
+        session.commit.assert_called_once_with()
+
+    def test_a_suggested_plan_records_one_row_with_its_counts(self) -> None:
+        session = MagicMock()
+        session.scalars.return_value = []
+        plans.save_suggested(session, USER, "data_analyst", ["uw-cs-400", "sqlbolt"], ["club"])
+        [row] = [call.args[0] for call in session.add.call_args_list]
+        self.assertEqual(("plan.suggested_saved", {"job_family": "data_analyst", "steps": 2, "alongside": 1}, USER),
+                         (row.action, row.details, row.user_id))
         session.commit.assert_called_once_with()
 
     def test_remove_records_only_when_a_row_was_removed(self) -> None:
@@ -119,7 +129,7 @@ RECORDING = {
     accounts.AccountService.create_account, accounts.AccountService.update_account,
     accounts.AccountService.add_resume, accounts.AccountService.use_resume, accounts.AccountService.sync_email,
     student_courses.mark_taken, student_courses.unmark_taken,
-    plans.set_status, plans.remove,
+    plans.set_status, plans.save_suggested, plans.remove,
     run_store.DbRunStore.create, run_store.DbRunStore.complete,
     ingest.ingest, seed_catalog.seed, backfill_resume_children.backfill,
 }
