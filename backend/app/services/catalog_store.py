@@ -1,10 +1,11 @@
-"""Read certifications, school courses and student organizations for the API, with a short cache.
+"""Read certifications, school courses, student organizations and projects with a short cache.
 
 The database tables (app/models/catalog.py) are the source. get_snapshot() keeps what it read for
 CACHE_SECONDS, so a change written by another process shows up within that time.
 
 - Tables missing (migration not applied yet) or all three empty (not seeded yet): read the files
-  data/certifications.json and data/resources.yaml instead, and log a warning.
+  data/certifications.json and data/resources.yaml instead, and log a warning. Projects
+  fall back independently while their own table is missing or unseeded.
 - Any other database error: keep serving the last snapshot and try again after RETRY_SECONDS; with
   no snapshot yet, the request fails with 503.
 
@@ -18,11 +19,11 @@ import time
 from typing import Callable
 
 from fastapi import HTTPException, status
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import ProgrammingError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.models.catalog import CatalogCertification, CatalogVersion, SchoolCourse, StudentOrg
+from app.models.catalog import CatalogCertification, CatalogProject, CatalogVersion, SchoolCourse, StudentOrg
 from app.schemas.certifications import Certification
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ class CatalogSnapshot:
     # Dicts in the data/resources.yaml entry shape.
     school_courses: tuple[dict, ...]
     student_orgs: tuple[dict, ...]
+    # None signals that projects should still be loaded from files.
+    projects: tuple[dict, ...] | None = None
 
 
 class CatalogNotReady(Exception):
@@ -91,6 +94,7 @@ class DatabaseCatalogSource:
                     for model in (CatalogCertification, SchoolCourse, StudentOrg)
                 ):
                     raise CatalogNotReady("empty")
+                projects = _projects(session)
                 version = session.scalar(select(CatalogVersion.version).where(CatalogVersion.name == "certifications"))
         except ProgrammingError as error:
             if getattr(error.orig, "sqlstate", None) == "42P01":  # undefined_table
@@ -102,11 +106,24 @@ class DatabaseCatalogSource:
             certifications=tuple(_certification(row) for row in certifications),
             school_courses=tuple(_school_resource(row, "school_course") for row in courses),
             student_orgs=tuple(_school_resource(row, "student_org") for row in orgs),
+            projects=projects,
         )
 
 
 def _active(session: Session, model) -> list:
     return list(session.scalars(select(model).where(model.active).order_by(model.sort_order, model.id)))
+
+
+def _projects(session: Session) -> tuple[dict, ...] | None:
+    # A staged rollout can have certifications and courses seeded before the project table exists.
+    if session.scalar(select(func.to_regclass("projects"))) is None:
+        logger.warning("Projects table is missing; reading the project files")
+        return None
+    projects = _active(session, CatalogProject)
+    if not projects and not session.scalar(select(exists().select_from(CatalogProject))):
+        logger.warning("Projects table is empty; reading the project files")
+        return None
+    return tuple({**row.details, "id": row.id} for row in projects)
 
 
 def _certification(row: CatalogCertification) -> Certification:

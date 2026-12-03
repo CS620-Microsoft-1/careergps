@@ -1,5 +1,4 @@
-"""Load data/certifications.json and the school_course / student_org entries of data/resources.yaml
-into the catalog tables. Safe to re-run; one transaction for everything.
+"""Load the certification, school course, student organization and project files into the catalog tables. Safe to re-run; one transaction for everything.
 
     python -m scripts.seed_catalog --dry-run   # report what would change, then roll back
     python -m scripts.seed_catalog             # add the rows that are missing; leave existing rows alone
@@ -16,9 +15,14 @@ from sqlalchemy.orm import Session
 from app.models.catalog import CatalogVersion
 from app.services import audit, catalog_writes
 from app.services.certifications.catalog import CATALOG_PATH, load_catalog as load_certifications
-from app.services.resources import load_catalog as load_resources
+from app.services.resources import load_catalog as load_resources, load_project_files
 
-TABLES = {"certification": "certifications", "school_course": "school_courses", "student_org": "student_orgs"}
+TABLES = {
+    "certification": "certifications",
+    "school_course": "school_courses",
+    "student_org": "student_orgs",
+    "project": "projects",
+}
 
 
 def seed(session: Session, *, update: bool = False) -> dict[str, Counter]:
@@ -44,6 +48,9 @@ def seed(session: Session, *, update: bool = False) -> dict[str, Counter]:
         if entry["type"] in upserts:
             write(entry["type"], entry["id"], lambda source_url, entry=entry: upserts[entry["type"]](
                 session, entry, source_url=source_url), entry.get("url"))
+    for project in load_project_files():
+        write("project", project["id"], lambda source_url, project=project: catalog_writes.upsert_project(
+            session, project, source_url=source_url), project.get("url"))
     # A fresh database starts at the file's version, so recommendations cached from the file stay valid.
     if not had_version:
         catalog_writes.set_catalog_version(session, catalog_writes.CERTIFICATIONS, certifications["version"])
