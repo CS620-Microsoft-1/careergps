@@ -31,6 +31,7 @@ class LocalUserDataTests(unittest.TestCase):
             _write(BranchCache(cache_dir).owner_folder(str(user)) / "entry.json"),
             _write(EntryLevelBranchCache(cache_dir).owner_folder(str(user)) / "entry.json"),
             _write(self.root / "project_recommendations" / f"{run}.json"),
+            _write(self.root / "project_recommendations" / "skill_ids" / f"{run}.json"),
             _write(self.root / "certifications" / f"{run}.json"),
             _write(self.root / "action_plans" / run / "plan.json"),
         ]
@@ -44,7 +45,7 @@ class LocalUserDataTests(unittest.TestCase):
 
         report = delete_local_user_data(user_a, [run_a], root=self.root)
 
-        self.assertEqual(LocalDeletionReport(plan_files=1, run_folders=1, branch_cache_folders=2, run_files=3),
+        self.assertEqual(LocalDeletionReport(plan_files=1, run_folders=1, branch_cache_folders=2, run_files=4),
                          report)
         for path in files_a:
             self.assertFalse(path.exists(), path)

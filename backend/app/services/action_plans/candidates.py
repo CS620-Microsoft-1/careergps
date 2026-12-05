@@ -17,7 +17,7 @@ import logging
 from pathlib import Path
 import re
 
-from app.core.config import BACKEND_ROOT
+from app.core.config import BACKEND_ROOT, PROJECT_PICKS_SUBDIR
 from app.schemas.certifications import Certification
 from app.services.certifications.catalog import for_family, get_catalog
 from app.services.certifications.ranking import rank as rank_certifications, top_gaps
@@ -62,10 +62,10 @@ def gaps_from_report(report: dict) -> list[dict]:
 
 
 def cached_project_picks(run_id: str, directory: Path = LOCAL_RESULTS) -> tuple[str, ...]:
-    """IDs the project Agent picked for this run (local_results/project_recommendations), or ()."""
+    """IDs from the project Agent's skill-ID cache for this run, or ()."""
     if not _RUN_ID.fullmatch(run_id):
         return ()
-    path = directory / "project_recommendations" / f"{run_id}.json"
+    path = directory / PROJECT_PICKS_SUBDIR / f"{run_id}.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if data.get("source") != "agent":

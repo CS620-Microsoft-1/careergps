@@ -6,6 +6,7 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_PICKS_SUBDIR = Path("project_recommendations") / "skill_ids"
 
 
 class Settings(BaseSettings):
