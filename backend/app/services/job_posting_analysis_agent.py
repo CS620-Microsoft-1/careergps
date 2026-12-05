@@ -15,6 +15,7 @@ from app.schemas.job_posting_analysis import (
 from app.services import agent_calls
 
 AGENT_NAME = "job-analysis-agent"
+# The output contract (app/schemas/job_posting_analysis_v13.json) and the default saved Agent version.
 AGENT_VERSION = "13"
 
 
@@ -28,12 +29,15 @@ class JobPostingAnalysisAgentError(RuntimeError):
 
 class FoundryJobPostingAnalysisService:
     def __init__(
-        self, endpoint: str | None, *, timeout_seconds: float = 600.0
+        self, endpoint: str | None, *, timeout_seconds: float = 600.0,
+        agent_name: str = AGENT_NAME, agent_version: str = AGENT_VERSION,
     ) -> None:
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("The job analysis timeout must be positive and finite.")
         self.endpoint = (endpoint or "").strip()
         self.timeout_seconds = timeout_seconds
+        self.agent_name = agent_name
+        self.agent_version = agent_version
 
     def analyze(self, posting: dict[str, Any]) -> dict[str, Any]:
         """Accept one JSON-ready JP, preserving all its fields and null values."""
@@ -79,14 +83,14 @@ class FoundryJobPostingAnalysisService:
                 conversation = client.conversations.create()
                 try:
                     response = agent_calls.call(
-                        AGENT_NAME, AGENT_VERSION, client.responses.create,
+                        self.agent_name, self.agent_version, client.responses.create,
                         conversation=conversation.id,
                         input=[{"role": "user", "content": content}],
                         extra_body={
                             "agent_reference": {
                                 "type": "agent_reference",
-                                "name": AGENT_NAME,
-                                "version": AGENT_VERSION,
+                                "name": self.agent_name,
+                                "version": self.agent_version,
                             }
                         },
                     )
@@ -111,7 +115,7 @@ class FoundryJobPostingAnalysisService:
             if status in (401, 403) or "Authentication" in name or "Credential" in name:
                 message = "Azure authentication failed. Verify login and Foundry permissions."
             elif status == 404:
-                message = f"The configured job analysis Agent version {AGENT_VERSION} was not found."
+                message = f"The configured job analysis Agent version {self.agent_version} was not found."
             elif status == 429 or "RateLimit" in name:
                 message = "The job analysis Agent rate limit was reached."
             elif isinstance(error, TimeoutError) or "Timeout" in name:

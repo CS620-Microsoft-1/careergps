@@ -3,7 +3,8 @@
 Python 3.12+ · FastAPI · SQLAlchemy · Alembic · PostgreSQL (hosted on Supabase). See [ADR-002](../docs/decisions/ADR-002-CareerGPS-Backend.md).
 
 The whole team shares **one Supabase Postgres database** for application data.
-The current JD analysis queue and results are stored locally, as described below.
+JD analysis saves validated results to `job_postings_analyses` and its five lists; its working
+queue is a local SQLite file per run, as described below.
 
 ## Setup
 
@@ -723,9 +724,10 @@ The JD implementation follows the résumé feature's route/schema/Agent/pipeline
 | `app/schemas/job_posting_analysis.py` | Request/response models and strict JSON/schema validation |
 | `app/schemas/job_posting_analysis_v13.json` | Active 28-field version 13 output contract; the v10 schema remains as a historical reference |
 | `app/services/job_posting_analysis_agent.py` | Fixed Agent invocation and local evidence/compensation checks |
-| `app/services/job_posting_analysis_pipeline.py` | Read-only JP source, orchestration and disabled future-save boundary |
+| `app/services/job_posting_analysis_pipeline.py` | Read-only JP source, orchestration and the results destination hook |
+| `app/services/job_analysis_results.py` | Saving results to the database, failure/duplicate exclusions, and choosing the weekly batch |
 | `app/services/local_job_analysis_store.py` | Local queue/results, heartbeats and interruption recovery |
-| `scripts/job_posting_analysis_worker.py` | Batch processing and queue-only submission |
+| `scripts/job_posting_analysis_worker.py` | Batch processing, queue-only submission, and the weekly `--sample` run |
 
 HTTP requests and the worker share the same pipeline and validation. The six JD test
 modules cover Agent/validation, pipeline/source, store/recovery, HTTP, worker/CLI and storage schema.
@@ -738,14 +740,15 @@ instructions, model, reasoning or response format.
 
 Source reads use short PostgreSQL transactions with `SET TRANSACTION READ ONLY` and a
 connection-scoped SELECT guard. Sessions close before Agent calls. This restriction applies
-to JD analysis; the existing scraper still has its own source-data writes. JD analysis does
-not query or write `job_postings_analyses`, `ingest_runs` or another cloud result/state table.
+to JD analysis; the existing scraper still has its own source-data writes. Results are written
+through a separate session (`DatabaseResults`), never through the source connection.
 
 Configure these independent JD settings using the placeholders in `.env.example`:
 
 | Setting | Purpose |
 |---|---|
-| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Existing Foundry project hosting version 13 |
+| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Foundry project hosting the job analysis Agent |
+| `JOB_ANALYSIS_AGENT_NAME` / `JOB_ANALYSIS_AGENT_VERSION` | Saved Agent to call, default `job-analysis-agent` / `13`; the output contract is v13 either way |
 | `JOB_ANALYSIS_TIMEOUT_SECONDS` | Agent request timeout, default 600 |
 | `JOB_ANALYSIS_ADMIN_TOKEN` | Private server-only HTTP management token; blank disables submission |
 | `JOB_ANALYSIS_LOCAL_DIR` | Base directory; relative paths resolve from `backend/`, and the pipeline always adds `/v13` |
@@ -778,13 +781,31 @@ The queue survives restarts and permits one current attempt per posting. Failed 
 retain the previous successful result. JSON writes use a temporary file and replacement;
 SQLite remains the committed source of truth during interruption recovery.
 
-`app/services/job_posting_analysis_pipeline.py` reserves the internal function
-`save_analysis_to_supabase(job_posting_id=..., structured_data=...)` for the future
-`job_postings_analyses` destination. It always raises `SupabaseAnalysisPersistenceNotEnabled`;
-the function neither opens connections nor reads configuration and is not called by the current
-pipeline or HTTP API.
-It is not a Supabase REST endpoint. Once the database owner prepares the table, this boundary
-can be implemented using the backend's existing SQLAlchemy connection pattern.
+### Database results and the weekly run
+
+A validated result is saved to `job_postings_analyses` and its five lists in one transaction
+(`app/services/job_analysis_results.py`), before the local queue marks it done; a re-analysis
+replaces the posting's rows. If that save fails, the posting stays queued. An answer that fails
+validation is recorded in `job_analysis_exclusions` (reason `failed`) and is not sent again until
+the posting's `content_hash` changes.
+
+The weekly GitHub Actions workflow (`.github/workflows/ingest-postings.yml`) runs the ingest and
+then `python -m scripts.job_posting_analysis_worker --sample`, which:
+
+1. Reads focus-title postings first seen in the last 90 days (`--window-days`).
+2. Skips postings already analyzed at their current text, and failures whose text is unchanged.
+   Postings analyzed at an older text are re-analyzed first.
+3. Records postings with the same lowercased title and description as one already analyzed (or
+   chosen) as `duplicate` instead of analyzing them.
+4. Gives each role a budget of 50 analyses per run (`--per-role`): changed postings first, then new
+   ones one company at a time, newest first. Agent cost is at most 150 calls a week however large
+   the ingest grows, and every run adds the newest postings; demand statistics should use the
+   most recent analyses per role (about 400 per role keeps a percentage within ±5 points).
+5. Analyzes the chosen postings `--concurrency` at a time (default 6), at most `--max-jobs` per run,
+   and records one `job_analysis.ran` audit row with the counts.
+
+The workflow signs in to Azure as `id-careergps-api` (the identity with Foundry User), and needs
+`JOB_ANALYSIS_PROJECT_ENDPOINT` in the `BACKEND_ENV` secret.
 
 The repository now includes schema-only PostgreSQL models and migration `7d2c91a4e8b6`
 (after the résumé migration `02a858fed0df`): one `job_postings_analyses` parent and five

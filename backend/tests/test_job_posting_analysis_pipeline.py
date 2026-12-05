@@ -1,4 +1,4 @@
-"""Offline JD tests: read source rows, keep every analysis write in a local store."""
+"""Offline JD tests: read source rows read-only; analysis state goes to the local store and a results destination."""
 
 import json
 import subprocess
@@ -33,8 +33,7 @@ from app.services.job_posting_analysis_pipeline import (
     JobPostingNotFoundError,
     JobPostingSourceReadOnlyError,
     ReadOnlyJobPostingSource,
-    SupabaseAnalysisPersistenceNotEnabled,
-    save_analysis_to_supabase,
+    focus_family,
     is_focus_job_title,
 )
 
@@ -758,6 +757,55 @@ JobPostingAnalysisPipeline(Source(), store, Agent()).analyze({str(self.job_id)!r
         self.assertEqual(1, len(self.agent.calls))
         self.assertEqual(28, len(json.loads(self.exported().read_text(encoding="utf-8"))))
 
+    # The results destination (app/services/job_analysis_results.DatabaseResults in production).
+
+    def with_results(self, results):
+        self.pipeline = JobPostingAnalysisPipeline(self.source, self.store, self.agent, results)
+        return results
+
+    def test_titles_are_sampled_under_one_role(self) -> None:
+        self.assertEqual("ai_engineer", focus_family("Senior AI Engineer, Software Platform"))
+        self.assertEqual("data_analyst", focus_family("Data Analyst II"))
+        self.assertEqual("software_engineer", focus_family("Software Engineer, Data"))
+        self.assertIsNone(focus_family("Data Engineer"))
+        self.assertIsNone(focus_family(None))
+
+    def test_a_validated_result_is_saved_before_the_local_queue_finishes(self) -> None:
+        order = []
+        results = self.with_results(Mock())
+        results.save.side_effect = lambda posting, data: order.append(self.store.get(str(self.job_id))["status"])
+        result = self.pipeline.analyze(self.job_id)
+        self.assertEqual("succeeded", result["status"])
+        posting, data = results.save.call_args.args
+        self.assertEqual((str(self.job_id), result["structured_data"]), (posting["id"], data))
+        self.assertEqual(["running"], order)
+        results.record_failure.assert_not_called()
+
+    def test_an_invalid_answer_is_recorded_as_a_failure(self) -> None:
+        results = self.with_results(Mock())
+        self.agent.behavior = lambda posting: {"not": "an analysis"}
+        result = self.pipeline.analyze(self.job_id)
+        self.assertEqual("failed", result["status"])
+        posting, message = results.record_failure.call_args.args
+        self.assertEqual((str(self.job_id), result["error_message"]), (posting["id"], message))
+        results.save.assert_not_called()
+
+    def test_a_failed_save_keeps_the_posting_queued(self) -> None:
+        results = self.with_results(Mock())
+        results.save.side_effect = OperationalError("INSERT", {}, Exception("database down"))
+        with self.assertRaises(OperationalError):
+            self.pipeline.analyze(self.job_id)
+        self.assertEqual("queued", self.store.get(str(self.job_id))["status"])
+        self.assertFalse(self.exported().exists())
+
+    def test_a_failure_that_cannot_be_recorded_still_finishes(self) -> None:
+        results = self.with_results(Mock())
+        results.record_failure.side_effect = OperationalError("INSERT", {}, Exception("database down"))
+        self.agent.behavior = lambda posting: {"not": "an analysis"}
+        with self.assertLogs("app.services.job_posting_analysis_pipeline", "WARNING"):
+            result = self.pipeline.analyze(self.job_id)
+        self.assertEqual("failed", result["status"])
+
 
 # Source restrictions remain covered independently of Agent behavior.
 class TrackingSession(Session):
@@ -940,129 +988,5 @@ class ReadOnlyJobPostingSourceTests(unittest.TestCase):
 
 
 # The future cloud destination stays explicitly disabled.
-class SupabaseAnalysisPersistencePlaceholderTests(unittest.TestCase):
-    def test_disabled_save_preserves_payload_and_never_exposes_private_input(self) -> None:
-        payload = agent_analysis_fixture()
-        private_note = "PRIVATE compensation note: $123,456"
-        payload["compensation"][0]["value"] = private_note
-        original = deepcopy(payload)
-        job_id = agent_posting_fixture()["id"]
-        self.assertEqual(28, len(payload))
-        with self.assertRaises(SupabaseAnalysisPersistenceNotEnabled) as caught:
-            save_analysis_to_supabase(job_posting_id=job_id, structured_data=payload)
-        self.assertEqual(
-            "Supabase analysis persistence is not enabled; keep results in local storage.",
-            str(caught.exception),
-        )
-        self.assertNotIn(private_note, str(caught.exception))
-        self.assertNotIn(job_id, str(caught.exception))
-        self.assertEqual(original, payload)
-        # Invalid, non-serializable input must still refuse instead of attempting a write.
-        with self.assertRaises(SupabaseAnalysisPersistenceNotEnabled):
-            save_analysis_to_supabase(
-                job_posting_id="invalid-id", structured_data={"private": object()}
-            )
-
-    def test_import_and_refusal_need_no_database_or_azure_configuration(self) -> None:
-        script = r'''
-import sys
-sys.dont_write_bytecode = True
-
-import builtins
-import socket
-import sqlite3
-from pathlib import Path
-from unittest.mock import patch
-
-import sqlalchemy
-from sqlalchemy.engine import Engine
-
-sys.path.insert(0, sys.argv[1])
-original_import = builtins.__import__
-original_open = builtins.open
-original_path_open = Path.open
-
-def guarded_import(name, *args, **kwargs):
-    # The merged pipeline may import SQLAlchemy models, but must not load cloud
-    # SDKs, runtime credentials/settings, or the configured database session.
-    if (name.split(".")[0] in {"azure", "openai"}
-            or name == "app.db.session" or name == "app.core.config"):
-        raise AssertionError("A disabled destination must not load configuration or cloud clients.")
-    return original_import(name, *args, **kwargs)
-
-def guarded_open(file, mode="r", *args, **kwargs):
-    if any(flag in mode for flag in "wax+"):
-        raise AssertionError("Importing or refusing a save must not write files.")
-    return original_open(file, mode, *args, **kwargs)
-
-def guarded_path_open(path, mode="r", *args, **kwargs):
-    if any(flag in mode for flag in "wax+"):
-        raise AssertionError("Importing or refusing a save must not write files.")
-    return original_path_open(path, mode, *args, **kwargs)
-
-builtins.__import__ = guarded_import
-with (
-    patch("builtins.open", guarded_open),
-    patch.object(Path, "open", guarded_path_open),
-    patch.object(sqlalchemy, "create_engine", side_effect=AssertionError("No engine construction.")),
-    patch.object(Engine, "connect", side_effect=AssertionError("No database connection.")),
-    patch.object(sqlite3, "connect", side_effect=AssertionError("No local database connection.")),
-    patch.object(socket, "create_connection", side_effect=AssertionError("No network connection.")),
-    patch.object(socket.socket, "connect", side_effect=AssertionError("No network connection.")),
-    patch.object(Path, "mkdir", side_effect=AssertionError("No output directory creation.")),
-):
-    from app.services.job_posting_analysis_pipeline import (
-        SupabaseAnalysisPersistenceNotEnabled, save_analysis_to_supabase,
-    )
-    marker = object()
-    payload = {"private": marker}
-    try:
-        save_analysis_to_supabase(job_posting_id="unused", structured_data=payload)
-    except SupabaseAnalysisPersistenceNotEnabled:
-        assert payload == {"private": marker}
-        print("disabled without database or Azure configuration")
-    else:
-        raise AssertionError("The future destination must refuse saves.")
-'''
-        completed = subprocess.run(
-            [sys.executable, "-I", "-c", script, str(BACKEND_ROOT)],
-            capture_output=True, text=True, check=False, timeout=10,
-        )
-        self.assertEqual(0, completed.returncode, completed.stderr)
-        self.assertEqual(
-            "disabled without database or Azure configuration",
-            completed.stdout.strip(),
-        )
-
-    def test_active_pipeline_saves_locally_without_calling_remote_placeholder(self) -> None:
-        posting = agent_posting_fixture()
-        expected = agent_analysis_fixture()
-        source = Mock()
-        source.get_posting.return_value = deepcopy(posting)
-        agent = Mock()
-        agent.analyze.return_value = deepcopy(expected)
-        with tempfile.TemporaryDirectory() as temporary:
-            store = LocalJobAnalysisStore(Path(temporary))
-            pipeline = JobPostingAnalysisPipeline(source, store, agent)
-            with patch(
-                "app.services.job_posting_analysis_pipeline.save_analysis_to_supabase",
-                side_effect=AssertionError("Remote persistence must not be called."),
-            ) as remote_save:
-                result = pipeline.analyze(posting["id"])
-                cached = pipeline.analyze(posting["id"])
-            self.assertEqual("succeeded", result["status"])
-            self.assertEqual(expected, result["structured_data"])
-            self.assertEqual(result, cached)
-            saved = json.loads(
-                (Path(temporary) / "results" / f"{posting['id']}.json").read_text(
-                    encoding="utf-8"
-                )
-            )
-            self.assertEqual(expected, saved)
-            self.assertEqual(28, len(saved))
-            agent.analyze.assert_called_once_with(posting)
-            remote_save.assert_not_called()
-
-
 if __name__ == "__main__":
     unittest.main()
