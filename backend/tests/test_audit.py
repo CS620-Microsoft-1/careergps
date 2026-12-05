@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 from app.core.config import BACKEND_ROOT
 from app.models.audit_log import AuditLog
-from app.services import accounts, agent_calls, audit, plans, student_courses
+from app.services import accounts, agent_calls, audit, job_analysis_results, plans, student_courses
 from app.services.postings import ingest
 from app.services.skill_gaps import run_store
 from scripts import backfill_resume_children, seed_catalog
@@ -132,6 +132,7 @@ RECORDING = {
     plans.set_status, plans.save_suggested, plans.remove,
     run_store.DbRunStore.create, run_store.DbRunStore.complete,
     ingest.ingest, seed_catalog.seed, backfill_resume_children.backfill,
+    job_analysis_results.record_run,
 }
 NOT_RECORDING = {
     "AccountService.end_reads": "commits a read-only transaction",
@@ -141,6 +142,10 @@ NOT_RECORDING = {
     "JsonRunStore.save_state": "local run files for development; the API uses DbRunStore",
     "DatabaseSink.write": "writes agent_calls itself",
     "main": "a script's entry point; the function it calls records",
+    "save_result": "derived market data, no student's; each weekly run records one summary (record_run)",
+    "DatabaseResults.save": "calls save_result",
+    "DatabaseResults.record_failure": "excludes a posting from the next run; the run summary counts it",
+    "select_batch": "records duplicates found while choosing; the run summary counts them",
 }
 _WRITES = re.compile(r"\.commit\(\)|session\.begin\(\)")
 
@@ -157,7 +162,8 @@ class CoverageTests(unittest.TestCase):
         files = [BACKEND_ROOT / "app/services/accounts.py", BACKEND_ROOT / "app/services/student_courses.py",
                  BACKEND_ROOT / "app/services/plans.py", BACKEND_ROOT / "app/services/skill_gaps/run_store.py",
                  BACKEND_ROOT / "app/services/postings/ingest.py", BACKEND_ROOT / "app/services/agent_calls.py",
-                 BACKEND_ROOT / "app/services/audit.py", *sorted((BACKEND_ROOT / "scripts").glob("*.py"))]
+                 BACKEND_ROOT / "app/services/audit.py",
+                 BACKEND_ROOT / "app/services/job_analysis_results.py", *sorted((BACKEND_ROOT / "scripts").glob("*.py"))]
         unlisted = []
         for path in files:
             for name, body in _functions(path.read_text(encoding="utf-8")):
@@ -168,7 +174,7 @@ class CoverageTests(unittest.TestCase):
     def test_writes_in_other_services_are_known(self) -> None:
         """Services not checked above must not commit, except the local job analysis store (SQLite)."""
         checked = {"accounts.py", "student_courses.py", "plans.py", "run_store.py", "ingest.py", "agent_calls.py",
-                   "audit.py", "local_job_analysis_store.py"}
+                   "audit.py", "local_job_analysis_store.py", "job_analysis_results.py"}
         committing = [str(path.relative_to(BACKEND_ROOT)) for path in (BACKEND_ROOT / "app").rglob("*.py")
                       if path.name not in checked and re.search(r"\.commit\(\)|session\.begin\(\)",
                                                                 path.read_text(encoding="utf-8"))]
