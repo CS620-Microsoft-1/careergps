@@ -20,7 +20,7 @@ from pathlib import Path
 import shutil
 from uuid import UUID
 
-from app.core.config import BACKEND_ROOT
+from app.core.config import BACKEND_ROOT, PROJECT_PICKS_SUBDIR
 from app.services.skill_gaps.branch_cache import BranchCache
 from app.services.skill_gaps.entry_level_cache import EntryLevelBranchCache
 from app.services.skill_gaps.run_store import delete_run_folders
@@ -78,7 +78,7 @@ def delete_local_user_data(user_id: UUID | str, run_ids: Iterable[UUID | str],
     run_files = 0
     for run in runs:
         for path in (root / "project_recommendations" / f"{run}.json",
-                     root / "project_recommendations" / "skill_ids" / f"{run}.json",
+                     root / PROJECT_PICKS_SUBDIR / f"{run}.json",
                      root / "certifications" / f"{run}.json",
                      root / "action_plans" / run):
             run_files += int(_remove(path))
