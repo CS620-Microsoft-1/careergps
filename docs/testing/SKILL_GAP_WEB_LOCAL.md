@@ -114,8 +114,8 @@ Each run also returns `match`: résumé evidence weighted by the same demand wei
 as the gap priority (`app/services/skill_gaps/match.py`). It is an uncalibrated
 summary, not a hiring probability. Common responsibilities are not yet computed.
 
-Saved resources (the action plan) use the same local-JSON approach, one file per
-user under `local_results/plans`. The resource catalog is `data/resources.yaml`, except
+Saved resources (the action plan) are stored in the `plan_items` table, one row per
+student, role and resource. The resource catalog is `data/resources.yaml`, except
 certifications, school courses and clubs, which come from the database once it is seeded
 (see "Catalog tables" in `backend/README.md`). Courses a student marks taken are stored in
 `student_courses` (see "Taken courses" there).

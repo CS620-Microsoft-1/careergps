@@ -12,6 +12,7 @@ from app.models.job_posting_analysis import (
     JobAnalysisResponsibility,
     JobPostingAnalysis,
 )
+from app.models.plan_item import PlanItemRecord
 from app.models.resume import (
     Resume,
     ResumeAchievement,
@@ -38,6 +39,7 @@ __all__ = [
     "JobAnalysisCompensation",
     "IngestRun",
     "JobPosting",
+    "PlanItemRecord",
     "Resume",
     "ResumeAchievement",
     "ResumeEducation",

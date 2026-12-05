@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     supabase_url: str | None = None
     # Only for projects still on the legacy shared JWT secret (HS256). Leave unset with signing keys.
     supabase_jwt_secret: str | None = None
+    # Server-only Supabase secret (service_role) key, used only to delete accounts through the
+    # Admin API. Never expose it to the frontend. Account deletion returns 503 while it is unset.
+    supabase_service_role_key: SecretStr | None = None
 
     # Existing Microsoft Foundry resume-classification Agent. Authentication uses
     # DefaultAzureCredential (Azure CLI locally; managed identity when deployed).
@@ -70,3 +73,21 @@ class SkillGapSettings(BaseSettings):
     skill_gap_lifecycle_agent_version: str | None = None
     skill_gap_systems_agent_name: str | None = None
     skill_gap_systems_agent_version: str | None = None
+
+
+class ActionPlanSettings(BaseSettings):
+    """Action plan Agent; without an endpoint, plans fall back to the rule planner."""
+
+    model_config = SettingsConfigDict(env_file=BACKEND_ROOT / ".env", extra="ignore")
+
+    action_plan_foundry_project_endpoint: str | None = None
+    action_plan_foundry_agent_name: str = "action-plan-agent"
+    # "latest" or blank uses the newest saved version; a number (e.g. "2") pins one so a new save
+    # in the portal can't change answers unnoticed.
+    action_plan_foundry_agent_version: str | None = None
+
+    @property
+    def pinned_agent_version(self) -> str | None:
+        """The version to send to Foundry, or None for the latest."""
+        version = (self.action_plan_foundry_agent_version or "").strip()
+        return None if version.lower() in {"", "latest"} else version

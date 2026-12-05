@@ -32,6 +32,9 @@ pooler (port 6543): the session pooler (port 5432) allows only 15 connections fo
 running backend holds some of them even when idle. `CORS_ORIGINS` can stay
 as `http://localhost:3000`. Set `SUPABASE_URL` to `https://<project-ref>.supabase.co` (the project ref
 is the part after `postgres.` in `DATABASE_URL`); without it, endpoints that need login return 503.
+`SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings → API Keys: the secret key) is only needed
+to delete accounts; without it `DELETE /me` returns 503. It bypasses every security rule, so it stays
+in `backend/.env`: never in a `NEXT_PUBLIC_*` variable, a log or a commit. Ask Abanish for it privately.
 Then check:
 
 ```bash
@@ -252,8 +255,9 @@ app/
 ├── api/
 │   ├── deps.py              # get_db, get_current_user (token), get_current_db_user (token + users row)
 │   └── routes/
+│       ├── action_plans.py  # POST /action-plans/suggestions (suggested action plan)
 │       ├── health.py        # GET /health, GET /health/db
-│       ├── me.py            # POST /me, GET /me, PATCH /me, GET /me/resume, POST /me/resumes
+│       ├── me.py            # POST /me, GET /me, PATCH /me, DELETE /me, GET /me/resume, POST /me/resumes
 │       ├── resumes.py       # POST /resumes/analyze, /analyze/stream (no persistence)
 │       └── student_courses.py  # /me/courses: courses the student has taken, résumé suggestions
 ├── db/
@@ -273,8 +277,10 @@ app/
 ├── schemas/
 │   ├── me.py                # /me requests and responses
 │   └── market.py            # NormalizedPosting, MarketProfile
+├── prompts/action_plan/     # action-plan-agent Instructions + response format (paste into Foundry)
 └── services/
     ├── accounts.py          # creates and updates users + their confirmed résumés
+    ├── action_plans/        # suggested action plan: candidates, Agent call, checks, rule fallback, cache
     ├── agent_calls.py       # records every Foundry Agent call in agent_calls
     ├── audit.py             # records every data write in audit_log
     ├── model_prices.py      # token prices for the cost estimate
@@ -316,6 +322,7 @@ uvicorn app.main:app --reload --port 8010   # if port 8000 is already in use
 | `POST /me` | Finish onboarding: creates the `users` row, the first confirmed résumé and the destination for `target_role`. **403** until the email is confirmed, **409** if it exists |
 | `GET /me` | `{user}` for the logged-in account; `null` until onboarding is finished. Syncs `primary_email` with the token |
 | `PATCH /me` | Change the name (`first_name`, `last_name`), `university` or goal (`target_role`, `experience_level`, `graduation_year`, `preferred_location`). **403** until onboarding is finished |
+| `DELETE /me` | Permanently delete the account (hard delete, no grace period); **204**. Works before onboarding is finished too. See [Deleting an account](#deleting-an-account). **503** without `SUPABASE_SERVICE_ROLE_KEY`, **502** if Supabase refuses or can't be reached (nothing was deleted; retry) |
 | `GET /me/resume` | The résumé a destination uses (`original_filename`, `file_type`, `classification`): `?job_family=`, or the target role's by default. **404** if none |
 | `POST /me/resumes` | Save a confirmed résumé; the destination for `job_family` uses it from now on (added if new). Fills empty contact fields on `users`. Earlier versions are kept |
 | `GET /me/resumes` | Every version, newest first; `destinations` lists the roles that use each one |
@@ -352,6 +359,28 @@ Supabase Auth settings (dashboard, not migrations; record any change here):
 - `Depends(get_current_db_user)`: also requires the `users` row; **403** until onboarding is finished.
   Use this for everything else.
 - Never log tokens.
+
+### Deleting an account
+
+`DELETE /me` (`services/account_deletion.py`) runs in this order, so a failure leaves something the
+student can retry:
+
+1. Read the account's skill-gap run ids (the next step removes those rows).
+2. Delete the Supabase Auth user through the Admin API with `SUPABASE_SERVICE_ROLE_KEY`. If this fails,
+   nothing has changed (**502**). A 404 counts as done: the user is already gone.
+3. The database cascades from `auth.users`: `users`, résumés and their child rows, destinations,
+   taken courses, plan items, skill-gap runs and results, and `audit_log` rows. `agent_calls` rows stay
+   with `user_id` set to null (they only count latency and cost).
+4. Cancel the account's queued or running skill-gap runs in this process. Each one stops at its next
+   checkpoint and writes nothing more.
+5. Remove its files in `local_results/` (`services/local_user_data.py`): a plan file left from before
+   `plan_items`, run folders, cached Agent responses, and project picks, certifications and action plans per run.
+
+Steps 4 and 5 only log a warning if they fail: the account is already gone, and the files are caches.
+
+Known limit: an Agent call already in flight when the account is deleted (for example project picks
+on Resources, which take tens of seconds) still finishes and can save one cache file in
+`local_results/` afterwards. It holds no account id and nothing reads it again.
 
 New endpoints go in their own router under `app/api/routes/` and are registered in `app/main.py`.
 Use `db: Session = Depends(get_db)` for database access; keep business logic out of the route
@@ -923,8 +952,8 @@ The unrelated existing résumé tests are unchanged.
   `resume_id` that role is matched against; several roles can use the same résumé, and a résumé in
   use can't be deleted. `users.target_role` selects the destination the app shows.
 - The `users.id → auth.users` foreign key exists only in the migration; `migrations/env.py` stops
-  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model
-  (`plan_items` exists only in migrations): write table drops by hand.
+  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model:
+  write table drops by hand.
 - `POST /me` reads `auth.users` (`email_confirmed_at` and `created_at`, the terms consent time)
   directly. That works with the `postgres` role used now; a limited database role for the backend
   will need `SELECT` on `auth.users`, or those two columns.
@@ -1087,6 +1116,79 @@ scores don't change.
     entry that uses a course name ("built a machine learning model") is found by mistake; the
     student answers "Not now".
 
+## Action plan Agent
+
+`POST /action-plans/suggestions` builds one suggested action plan for the latest completed Skill Gap run
+of a direction. The `/plan` page shows it on request; nothing is saved until the student adds it.
+
+**What goes in.** The run's top gaps, by name and in priority order (no scores or grades), and
+*candidates*: the specialists' own shortlists, never the whole catalog.
+
+| Type | Shortlist | Cap |
+| --- | --- | --- |
+| project | the project Agent's shortlist (`resources_agent._candidates`), its picks first | 20 |
+| certification | the role's certification catalog (`certifications.catalog.for_family`), the skill-match picks (`certifications.ranking.rank`) first | 12 |
+| school course, online course, student org | the Resources list (`resources.resources_for`) | 8 each |
+
+Project Agent picks come from its per-run cache (`local_results/project_recommendations/`); without
+one, the free rule ranking stands in. No specialist Agent is called. The top gaps follow the Gaps page
+(`certifications.ranking.top_gaps`: a positive gap and evidence below 0.7). Taken school courses and plan items marked done are removed; saved-but-not-done items stay.
+When the project Agent's shortlist gets shorter, revisit `PROJECT_CAP` in `services/action_plans/candidates.py`.
+
+**What comes out.** One `balanced` plan: an ordered main path (`steps`, the first is "now") and
+`alongside` (clubs). Composition: 2–3 projects, 1–2 classes, 1–2 online courses, 1–2 certifications and
+1–2 clubs, each only when a candidate exists and never padded. Order: learn, then prove, then certify.
+Each item has a mentor-voice `reason`, or `""` when there is none (rule plan, filled-in step); the card
+then shows only the skills it closes. `covered_skill_ids`, `project_hours` and `uncovered_skill_ids`
+are computed in Python, never by the Agent.
+
+**Saving it.** "Add all" calls `PUT /plan/suggested` (`job_family`, `steps`, `alongside`) once: in one
+transaction, every saved item of the role loses its `plan_items.position` (migration `87997d3ab0f7`), new
+ids are saved, and `steps` get positions 1..N. Done items stay done. Any id not in the student's resources → 404 and nothing is saved.
+`PUT /plan/items/{id}` (one card) never sets a position, so a single step slots in by gap.
+
+**Flow** (`services/action_plans/`):
+
+```text
+gaps → candidates.py (shortlists) → agent.py (action-plan-agent) → validation.py → planner.py (cards, totals, cache)
+                                                └─ error, bad answer or not configured → rules.py (free rule plan)
+```
+
+- `validation.py` keeps only candidate ids and skills each candidate really closes, puts clubs in
+  `alongside`, drops items over a type's maximum and fills a missed minimum with the best-ranked unused
+  candidate (with an empty `reason`). A filler goes before the first step that
+  should come after it (biggest gap, then learn → prove → certify); the Agent's own steps keep their order.
+- Only Agent plans are cached, at `local_results/action_plans/{run_id}/{key}.json`. The key hashes the
+  Agent input, `Instructions.md`, `response-format.json` and the Agent version, so a taken course, new
+  specialist picks, a prompt edit or a new version gets a fresh plan. Rule plans are never cached. The cache
+  is best-effort: if it can't be read or written, the student still gets the plan (the Agent is just
+  asked again next time).
+  One lock per run: two requests at once make one Agent call.
+- Errors: 404 no run for the direction, 409 run running or failed, 503 storage unavailable. An Agent
+  failure is not an error: the answer is the rule plan with `"source": "rules"`.
+- `POST /action-plans/suggestions/stream` returns the same plan as NDJSON for the live view: one
+  `{"type": "stage"}` line per build stage (`gaps` with the gap names, `candidates` with counts per type
+  and up to 12 catalog titles, then `cached`, or `agent` → `checking`, or `rules`), then a `result` line
+  (`{"suggestions": …}`) or an `error` line (`{"status", "detail"}`). Run and storage problems are still
+  plain 404/409/503 before streaming starts. The stages come from `planner.suggest(..., on_event=...)`.
+
+**Configuration** (`backend/.env`, see `.env.example`): `ACTION_PLAN_FOUNDRY_PROJECT_ENDPOINT`,
+`ACTION_PLAN_FOUNDRY_AGENT_NAME` (default `action-plan-agent`) and `ACTION_PLAN_FOUNDRY_AGENT_VERSION`
+(`latest`, or a number to pin one). Without an endpoint, every request gets the rule plan.
+
+**Changing the prompt.**
+
+1. Edit `app/prompts/action_plan/Instructions.md` (and `response-format.json` if the shape changes;
+   `tests/test_action_plan_schemas.py` keeps it in sync with `app/schemas/action_plans.py`).
+2. In the Foundry portal, paste both into `action-plan-agent` (model gpt-6-luna, reasoning medium,
+   no tools, response format JSON schema) and save.
+3. Run the live check with fake data (needs `az login`; not part of CI):
+   ```bash
+   python -m tests.manual_action_plan_smoke   # input: docs/contracts/action-plan-input.example.json
+   ```
+   It prints the plan, counts per type, what the checks dropped or filled, and text-rule warnings.
+   Fills or warnings mean the prompt needs work.
+
 ## Agent call metrics
 
 Every Foundry Agent request (`responses.create`) writes one row to `agent_calls` (migration
@@ -1094,8 +1196,9 @@ Every Foundry Agent request (`responses.create`) writes one row to `agent_calls`
 (`run_id`), `status`, `error_type`, `latency_ms`, the four token counts and `cost_usd`. Prompts and
 answers are never stored; an error keeps only its class name.
 
-- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent and
-  the three Skill Gap groups (through `skill_gaps/transport.create_response`). A new call site must
+- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent, the
+  three Skill Gap groups (through `skill_gaps/transport.create_response`) and the action plan Agent
+  (with the Skill Gap run it plans from as `run_id`). A new call site must
   wrap its request: `agent_calls.call(name, version, client.responses.create, **kwargs)`.
   `tests/test_agent_calls.py` fails if any `responses.create(` in `app/` is called directly.
 - **Latency** is `responses.create` alone, not creating or deleting the conversation.
@@ -1152,7 +1255,7 @@ What is recorded:
 | `account.created`, `account.updated` (field names), `account.email_synced` | `AccountService` |
 | `resume.added`, `destination.resume_selected` | `AccountService.add_resume` / `use_resume` |
 | `course.marked_taken` (only when new), `course.unmarked_taken` | `student_courses` |
-| `plan.item_saved`, `plan.item_removed` | `LocalPlanStore` (separate transaction) |
+| `plan.item_saved`, `plan.item_removed` (only when a row was removed) | `services/plans.py` |
 | `skill_gap.run_created`, `skill_gap.run_completed` | `DbRunStore` |
 | `catalog.seeded` (counts per table) | `scripts/seed_catalog.py` |
 | `resume.children_rebuilt` (row counts) | `scripts/backfill_resume_children.py` |
@@ -1160,7 +1263,7 @@ What is recorded:
 
 A new write method must call `audit.record` and be added to `RECORDING` in `tests/test_audit.py`,
 or be listed in `NOT_RECORDING` with the reason. That test fails for any unlisted method that
-commits or saves a plan file.
+commits.
 
 ```sql
 -- One student's timeline, newest first
