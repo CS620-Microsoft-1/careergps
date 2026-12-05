@@ -207,3 +207,33 @@ class JobAnalysisCompensation(_AnalysisChild, Base):
     currency: Mapped[str | None] = mapped_column(Text)
     interval: Mapped[str | None] = mapped_column(Text)
     applies_to: Mapped[str | None] = mapped_column(Text)
+
+
+class JobAnalysisExclusion(Base):
+    """A posting the weekly selection does not send to the Agent while its text is unchanged.
+
+    failed: the Agent's answer did not validate. duplicate: the same title and description as
+    duplicate_of, which is analyzed (or chosen) instead. source_content_hash is the posting's
+    content_hash when this was recorded; a changed posting is considered again.
+    """
+
+    __tablename__ = "job_analysis_exclusions"
+    __table_args__ = (
+        CheckConstraint("reason IN ('failed', 'duplicate')", name="ck_jax_reason"),
+        CheckConstraint("(reason = 'duplicate') = (duplicate_of IS NOT NULL)", name="ck_jax_duplicate_of"),
+        CheckConstraint("duplicate_of <> job_posting_id", name="ck_jax_not_self"),
+    )
+
+    job_posting_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_postings.id", ondelete="CASCADE"), primary_key=True
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    source_content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    duplicate_of: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("job_postings.id", ondelete="CASCADE"), index=True
+    )
+    # A fixed pipeline message, never Agent output or posting text.
+    error_message: Mapped[str | None] = mapped_column(Text)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now()"), nullable=False
+    )
