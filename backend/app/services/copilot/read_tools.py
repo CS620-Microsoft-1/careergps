@@ -7,15 +7,20 @@ from uuid import UUID
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.schemas.copilot import CatalogReadArguments, CopilotSource, ReportReadArguments, ResumeReadArguments
+from app.schemas.copilot import (
+    CatalogReadArguments, CopilotSource, PublicCatalogQuery, ReportReadArguments, ResumeReadArguments,
+    SchoolCourseReadArguments,
+)
 from app.schemas.skill_gap_web import JobFamily
+from app.services.copilot.catalog_query import query_catalog
 from app.services.copilot.certifications import lookup_certification
 from app.services.copilot.online_courses import lookup_online_course
 from app.services.copilot.readonly import ReadOnlyResumeSource
 from app.services.copilot.reports import ReadOnlyReportSource
+from app.services.copilot.school_courses import lookup_school_course
 
 MAX_TOOL_CHARACTERS = 80_000
-PUBLIC_CATALOG_TOOLS = {"get_certification", "get_online_course"}
+PUBLIC_CATALOG_TOOLS = {"get_certification", "get_online_course", "get_school_course", "query_public_catalog"}
 
 
 class ToolContractError(ValueError):
@@ -43,6 +48,17 @@ def tool_definitions(export_schema) -> list[dict]:
          "description": "Look up a named online course in CareerGPS by its title or its provider and title. "
                         "Use for questions about the course itself, even before the user selects a role.",
          "parameters": export_schema(CatalogReadArguments)},
+        {"type": "function", "name": "get_school_course", "strict": True,
+         "description": "Verify a university course in CareerGPS using its school and full course code. "
+                        "Use this for its credits and description. If the record or its credits are missing, "
+                        "say the requested information cannot be verified. Never estimate credits.",
+         "parameters": export_schema(SchoolCourseReadArguments)},
+        {"type": "function", "name": "query_public_catalog", "strict": True,
+         "description": "List, filter, count, group or compare public CareerGPS resources. "
+                        "For a university course count, use count, school_course and the school alone. "
+                        "Look up named projects or student organizations using list with query. "
+                        "Carry applicable filters forward for follow-ups. Use null or [] for unused filters.",
+         "parameters": export_schema(PublicCatalogQuery)},
     ]
 
 
@@ -117,7 +133,9 @@ class ReadOnlyTools:
             model = {"get_confirmed_resume": ResumeReadArguments,
                      "get_skill_gap_report": ReportReadArguments,
                      "get_certification": CatalogReadArguments,
-                     "get_online_course": CatalogReadArguments}.get(name)
+                     "get_online_course": CatalogReadArguments,
+                     "get_school_course": SchoolCourseReadArguments,
+                     "query_public_catalog": PublicCatalogQuery}.get(name)
             if model is None:
                 raise ValueError("Unregistered tool")
             parsed = model.model_validate(arguments)
@@ -151,8 +169,21 @@ class ReadOnlyTools:
                 # The complete saved report still reaches the model unchanged in data.
                 sources = [self._source(f"report:{data['run_id']}:summary", "Saved skill-gap report",
                                        _report_excerpt(data))]
+            elif name == "query_public_catalog":
+                data = query_catalog(parsed)
+                digest = sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+                label = f"CareerGPS public catalog · {parsed.operation}"
+                if parsed.school:
+                    label += f" · {parsed.school}"
+                sources = [self._source(f"catalog-query:{digest}", label, data)]
             else:
-                if name == "get_online_course":
+                if name == "get_school_course":
+                    data = lookup_school_course(parsed.school, parsed.course_code)
+                    if data is None:
+                        raise HTTPException(404, "CareerGPS cannot verify this course or its credits "
+                                                 "for the requested school and code.")
+                    kind, title_key = "school course", "title"
+                elif name == "get_online_course":
                     data = lookup_online_course(parsed.query)
                     kind, title_key = "online course", "title"
                 else:
@@ -169,9 +200,11 @@ class ReadOnlyTools:
             # The backend keeps the excerpts for the final user-visible citations.
             result = {"status": "ok", "data": data,
                       "sources": [{"id": source["id"], "label": source["label"]} for source in sources]}
+            if name == "get_school_course" and "credits" not in data:
+                result["message"] = "This course is recorded, but its credits cannot be verified from the catalog."
             encoded = json.dumps(result, ensure_ascii=False, default=str)
             if len(encoded) > MAX_TOOL_CHARACTERS or self._characters + len(encoded) > 100_000:
-                raise HTTPException(503, "The saved data is too large for this turn. Ask about fewer resume sections.")
+                raise HTTPException(503, "The result is too large for this turn. Narrow the request or ask for fewer items.")
             self._characters += len(encoded)
             for source in sources:
                 self.sources[source["id"]] = CopilotSource.model_validate(source)

@@ -53,7 +53,8 @@ class CopilotConfigurationTests(unittest.TestCase):
     def test_main_contract_drift_is_detected(self):
         definition = agent_definition("fixture-model")
         self.assertEqual([tool["name"] for tool in definition["tools"]],
-                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course"])
+                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course",
+                          "get_school_course", "query_public_catalog"])
         self.assertTrue(matches_contract(definition))
         for key, replacement in (
             ("tools", [{"type": "function", "name": "unregistered"}]),
@@ -63,6 +64,14 @@ class CopilotConfigurationTests(unittest.TestCase):
                 changed = deepcopy(definition)
                 changed[key] = replacement
                 self.assertFalse(matches_contract(changed))
+
+    def test_foundry_catalog_schema_requires_all_filter_keys(self):
+        tools = agent_definition("fixture-model")["tools"]
+        schema = next(tool["parameters"] for tool in tools if tool["name"] == "query_public_catalog")
+        self.assertEqual(set(schema["required"]), set(schema["properties"]))
+        self.assertFalse(schema["additionalProperties"])
+        self.assertNotIn('"default":', json.dumps(schema))
+        self.assertIn({"type": "null"}, schema["properties"]["role"]["anyOf"])
 
     def test_cloud_schema_omits_unsupported_lengths_but_local_limits_remain(self):
         forbidden = {"minLength", "maxLength", "minItems", "maxItems"}
@@ -118,7 +127,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual(preview[0]["role"], "main")
         self.assertEqual(preview[0]["name"], MAIN_REFERENCE["name"])
         self.assertEqual([tool["name"] for tool in preview[0]["definition"]["tools"]],
-                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course"])
+                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course",
+                          "get_school_course", "query_public_catalog"])
         self.assertEqual(preview[0]["definition"]["model"], "fixture-model")
         guide = (BACKEND_ROOT / "app/prompts/copilot/ProductGuide.md").read_text(encoding="utf-8").strip()
         self.assertTrue(guide)

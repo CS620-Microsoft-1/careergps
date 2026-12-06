@@ -1508,7 +1508,7 @@ the total reported by `unittest` includes skipped tests.
 
 One pinned `orchestrator-chatbot` answers questions about CareerGPS, job searches and learning.
 It uses the bundled product guide for UI steps and the user's supplied context for general advice.
-It can also look up a named online course or certification in the CareerGPS catalog during setup or in the workspace.
+It can search the public resource catalog, count and group matches, and compare named entries.
 When a question needs personal saved facts, it can read the confirmed resume and the selected
 skill-gap report. Replies can cite those facts and then suggest a next step. Users run analyses
 and save items through the corresponding product pages.
@@ -1549,9 +1549,26 @@ Fixed SELECTs check user, direction and resume ownership. The reader blocks raw 
 locking queries, commit and flush. It rolls back and closes the transaction before model work
 continues.
 
-Both catalog tools work during signed-in setup and in the workspace. They return public
-resource data and can answer a lookup without a résumé, saved report or recommendation run.
+Catalog tools work during signed-in setup and in the workspace. A public question uses only
+the requested catalog data, including when the user already has a selected destination.
 
+- `query_public_catalog` lists, counts, groups or compares school courses, online courses,
+  certifications, projects and student organizations.
+  It uses the active catalog for school courses, certifications and student organizations,
+  the maintained online course entries, and the project's combined project lists. Filters include
+  type, school, provider, skill, role, search text, level, cost category, maximum hours and credits.
+  The credits filter includes a course with a verified fixed value or range containing
+  the requested value. Free access, free auditing and paid entries have distinct cost categories.
+  Counts cover unique matching entries before pagination. Grouping gives a breakdown by
+  type, school, provider or level. Comparison accepts explicit titles, identifiers, course
+  codes or provider-qualified titles and reports ambiguous matches. A university catalog
+  count describes CareerGPS coverage. The Resources page also applies role relevance,
+  recent teaching terms and the user's display choices.
+- `get_school_course` accepts `school` and `course_code`. It uses the active catalog entry's
+  credits when present. If those are missing, it can return credits from the bundled UW
+  course guide when the stable ID, school and course code match. `credits_source` identifies
+  the guide for attribution. Answers preserve credit ranges and report when neither
+  source supplies a verifiable value.
 - `get_online_course` accepts a course title or a provider followed by the title in `query`.
   It uses the online course entries from [the Resources catalog](data/resources.yaml).
   Listed duration, cost and description come from the entry. A shared title can be qualified by provider.
@@ -1567,7 +1584,7 @@ returns an explicit status. Summaries retain the saved scores, completion time, 
 uncertainty. The report read includes the same overall `match.score` used by Gaps when available.
 The guide explains its demand-weighted average and how unscored skills are excluded.
 
-Each resolved course, certification or selected report has one citation. A résumé read can
+Each catalog query, resolved course, certification or selected report has one citation. A résumé read can
 cite up to five sections. With two reads per turn, the maximum is six distinct source IDs.
 Full report data is preserved; only the displayed
 excerpt is bounded. Unknown, duplicate and missing citations are rejected. The frontend

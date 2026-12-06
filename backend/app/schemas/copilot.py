@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.schemas.resources import ResourceType
 from app.schemas.skill_gap_web import JobFamily
 
 MAX_CONTEXT_CHARACTERS = 24_000
@@ -61,6 +62,44 @@ class ReportReadArguments(Contract):
 
 class CatalogReadArguments(Contract):
     query: str = Field(min_length=1, max_length=300)
+
+
+class SchoolCourseReadArguments(Contract):
+    school: str = Field(min_length=1, max_length=250)
+    course_code: str = Field(min_length=1, max_length=100)
+
+
+CatalogText = Annotated[str, Field(min_length=1, max_length=250)]
+
+
+class PublicCatalogQuery(Contract):
+    operation: Literal["list", "count", "group", "compare"]
+    types: list[ResourceType] = Field(default_factory=list, max_length=5, description="Empty for all resource types.")
+    school: CatalogText | None = None
+    provider: CatalogText | None = None
+    skill: CatalogText | None = None
+    role: JobFamily | None = Field(default=None, description="Filter by a role only when the question asks for it.")
+    query: CatalogText | None = Field(default=None, description="Search terms for catalog entries.")
+    level: CatalogText | None = None
+    cost: Literal["free", "free_to_audit", "paid"] | None = None
+    max_hours: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    credits: int | None = Field(default=None, ge=1, le=30, description="A recorded course credit load.")
+    group_by: Literal["type", "school", "provider", "level"] | None = None
+    items: list[CatalogText] = Field(default_factory=list, max_length=4,
+                                     description="For compare, 2–4 distinct titles, IDs or course codes. Otherwise [].")
+    offset: int = Field(default=0, ge=0, description="Start at 0 for the first page.")
+    limit: int = Field(default=10, ge=1, le=20, description="Page size 1–20. Use 10 unless asked for another size.")
+
+    @model_validator(mode="after")
+    def check_operation(self):
+        if (self.operation == "group") != (self.group_by is not None):
+            raise ValueError("Choose a grouping field for a group query only.")
+        if self.operation == "compare":
+            if len(self.items) < 2 or len({item.casefold() for item in self.items}) != len(self.items):
+                raise ValueError("Choose two to four distinct comparison items.")
+        elif self.items:
+            raise ValueError("Item selectors belong to a comparison.")
+        return self
 
 
 class CopilotCapabilities(Contract):

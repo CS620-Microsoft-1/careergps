@@ -135,8 +135,9 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 enabled = set(payload["capabilities"]["enabled"])
                 unavailable = set(payload["capabilities"]["unavailable"])
                 self.assertTrue({"product_help", "career_guidance", "learning_guidance",
-                                 "advice_from_saved_data", "certification_lookup", "online_course_lookup"} <= enabled)
-                self.assertTrue({"other_resource_catalog_read", "saved_plan_read", "writes",
+                                 "advice_from_saved_data", "certification_lookup", "online_course_lookup",
+                                 "public_catalog_query"} <= enabled)
+                self.assertTrue({"job_postings_read", "saved_plan_read", "writes",
                                  "other_agents", "new_analysis"} <= unavailable)
                 self.assertNotIn("recommendations", unavailable)
                 self.assertEqual(reply.text, answer)
@@ -160,6 +161,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.assertIn("learning_guidance", payload["capabilities"]["enabled"])
         self.assertIn("certification_lookup", payload["capabilities"]["enabled"])
         self.assertIn("online_course_lookup", payload["capabilities"]["enabled"])
+        self.assertIn("school_course_lookup", payload["capabilities"]["enabled"])
         self.assertIn("confirmed_resume_read", payload["capabilities"]["unavailable"])
         self.assertIn("saved_skill_gap_report_read", payload["capabilities"]["unavailable"])
         for attempt in (response(function()), response(function("get_skill_gap_report")),
@@ -209,6 +211,78 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.assertIn(record["description"], reply.sources[0].excerpt)
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
+
+    def test_school_course_answers_use_the_requested_school_and_current_catalog(self):
+        arguments = {"school": "UW–Madison", "course_code": "COMP SCI 564"}
+        source_id = "school_course:uw-cs-564"
+        for role in (None, FAMILY):
+            with self.subTest(role=role):
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                reply = self.run_chat(response(function("get_school_course", arguments)),
+                    response(answer={"text": "The catalog lists 4 credits.", "source_ids": [source_id]}),
+                    chat_request=request(question="What does COMP SCI 564 at UW–Madison cover? How many credits?",
+                                         history=[{"role": "assistant", "text": "Usually 3 credits."}], jobFamily=role))
+                output = next(item["output"] for item in self.client.responses.create.call_args.kwargs["input"]
+                              if item["type"] == "function_call_output")
+                record = json.loads(output)["data"]
+                self.assertEqual(record["credits"], "4")
+                self.assertIn("Database Management Systems: Design and Implementation", record["title"])
+                self.assertEqual([source.id for source in reply.sources], [source_id])
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_missing_school_course_returns_unverified_and_issues_no_citation(self):
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        args = {"school": "UW–Madison", "course_code": "COMP SCI 987"}
+        result = self.tools.execute("get_school_course", json.dumps(args))
+        self.assertEqual(result["status"], "not_found")
+        self.assertIn("cannot verify", result["message"])
+        self.assertNotIn("data", result)
+        self.assertFalse(self.tools.sources)
+        args["course_code"] = "STAT 240"
+        partial = self.tools.execute("get_school_course", json.dumps(args))
+        self.assertEqual(partial["status"], "ok")
+        self.assertNotIn("credits", partial["data"])
+        self.assertIn("credits cannot be verified", partial["message"])
+        self.assertEqual(len(partial["sources"]), 1)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_public_catalog_count_is_cited_without_loading_personal_data(self):
+        arguments = {"operation": "count", "types": ["school_course"], "school": "UW–Madison"}
+        for role in (None, FAMILY):
+            with self.subTest(role=role):
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                def complete_count(*, input, **kwargs):
+                    if input[-1]["type"] != "function_call_output":
+                        return response(function("query_public_catalog", arguments))
+                    output = json.loads(input[-1]["output"])
+                    data = output["data"]
+                    self.assertGreater(data["total"], 0)
+                    self.assertNotIn("records", data)
+                    return response(answer={"text": f"The catalog lists {data['total']} courses.",
+                                            "source_ids": [output["sources"][0]["id"]]})
+
+                self.client.responses.create.side_effect = complete_count
+                current = request(question="How many courses are there at UW–Madison?", jobFamily=role)
+                with patch("app.services.copilot.agent.monotonic", return_value=0):
+                    reply = run_readonly_conversation(self.client, REFERENCE, current, self.tools, deadline=60)
+                self.assertEqual(len(reply.sources), 1)
+                self.assertIn("UW–Madison", reply.sources[0].label)
+                self.assertIn('"total":', reply.sources[0].excerpt)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_public_catalog_invalid_filters_cannot_read_data(self):
+        with patch("app.services.copilot.read_tools.query_catalog") as query:
+            for args in ({"operation": "count", "user_id": str(USER)},
+                         {"operation": "list", "limit": 10000},
+                         {"operation": "group"},
+                         {"operation": "list", "types": ["job_posting"]},
+                         {"operation": "compare", "items": ["one"]}):
+                with self.subTest(args=args), self.assertRaises(ToolContractError):
+                    self.tools.execute("query_public_catalog", json.dumps(args))
+            query.assert_not_called()
 
     def test_no_role_cannot_mix_a_catalog_read_with_a_private_read(self):
         self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
@@ -399,6 +473,9 @@ class ReadOnlyConversationTests(unittest.TestCase):
             ("get_certification", {}), ("get_certification", {"query": "  "}),
             ("get_certification", {"query": "x" * 301}), ("get_certification", {"query": "name", "user_id": str(USER)}),
             ("get_online_course", {"query": " "}), ("get_online_course", {"query": "Pandas", "user_id": str(USER)}),
+            ("get_school_course", {"school": "", "course_code": "COMP SCI 564"}),
+            ("get_school_course", {"school": "UW–Madison"}),
+            ("get_school_course", {"school": "UW–Madison", "course_code": "COMP SCI 564", "user_id": str(USER)}),
             ("save_plan", {}), ("run_analysis", {})]
         for name, arguments in invalid:
             with self.subTest(name=name, arguments=arguments), self.assertRaises(ToolContractError):

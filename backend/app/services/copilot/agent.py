@@ -23,9 +23,10 @@ logger = logging.getLogger(__name__)
 
 def _capabilities(job_family: JobFamily | None) -> dict:
     enabled = ["greetings", "conversation_follow_up", "rephrase_supplied_text", "clarification",
-               "product_help", "career_guidance", "learning_guidance", "certification_lookup", "online_course_lookup"]
+               "product_help", "career_guidance", "learning_guidance", "certification_lookup",
+               "online_course_lookup", "school_course_lookup", "public_catalog_query"]
     unavailable = ["new_analysis", "scoring", "new_matching", "writes", "other_agents",
-                   "saved_plan_read", "other_resource_catalog_read", "web_search"]
+                   "saved_plan_read", "job_postings_read", "web_search"]
     saved_data = ["advice_from_saved_data", "confirmed_resume_read", "saved_skill_gap_report_read",
                   "summarize_saved_data"]
     if job_family is None:
@@ -46,12 +47,16 @@ class ChatContext:
 
 
 def _output_schema(model) -> dict:
-    # Azure strict outputs omit length keywords; Pydantic still enforces them locally.
-    unsupported = {"minLength", "maxLength", "minItems", "maxItems"}
+    # Foundry strict schemas require every property, including nullable filters.
+    # Defaults and the input bounds are enforced by Pydantic on the backend.
+    unsupported = {"default", "minLength", "maxLength", "minItems", "maxItems", "minimum", "maximum"}
 
     def supported(value):
         if isinstance(value, dict):
-            return {key: supported(item) for key, item in value.items() if key not in unsupported}
+            schema = {key: supported(item) for key, item in value.items() if key not in unsupported}
+            if schema.get("type") == "object" and "properties" in schema:
+                schema["required"] = list(schema["properties"])
+            return schema
         if isinstance(value, list):
             return [supported(item) for item in value]
         return value
@@ -95,7 +100,7 @@ def run_readonly_conversation(client, main_reference: dict, request: CopilotRequ
     inputs = [
         {"type": "message", "role": "developer", "content": "Copilot is available during signed-in onboarding and in the workspace "
          "top bar. In the current chat window, users can ask product, job-search and "
-         "learning questions and look up a named course or certification before selecting a target role. A personal résumé or report read "
+         "learning questions and query the public resource catalog before selecting a target role. A personal résumé or report read "
          "requires a selected role. If no role is selected and the question needs saved data, explain how "
          "to choose a destination or invite the user to supply relevant details in chat."},
         {"type": "message", "role": "user", "content": json.dumps(payload, ensure_ascii=False)},
