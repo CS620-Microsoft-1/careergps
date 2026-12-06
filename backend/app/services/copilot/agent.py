@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from app.core.config import BACKEND_ROOT, CopilotSettings
 from app.schemas.copilot import CopilotReply, CopilotRequest, ReadOnlyAgentAnswer
 from app.schemas.skill_gap_web import JobFamily
+from app.services import agent_calls
 from app.services.copilot.action_plan import ReadOnlyActionPlanSource
 from app.services.copilot.readonly import ReadOnlyResumeSource
 from app.services.copilot.reports import ReadOnlyReportSource
@@ -118,7 +119,8 @@ def run_readonly_conversation(client, main_reference: dict, request: CopilotRequ
     seen_call_ids = set()
     for round_index in range(3):
         final_round = round_index == 2 or tools.executions >= 2
-        response = client.responses.create(
+        response = agent_calls.call(
+            main_reference["name"], main_reference["version"], client.responses.create,
             input=deepcopy(inputs), store=False, include=["reasoning.encrypted_content"],
             max_output_tokens=2500, parallel_tool_calls=False,
             tool_choice="none" if final_round else "auto",
