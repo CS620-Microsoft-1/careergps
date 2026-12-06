@@ -10,7 +10,7 @@ They can also query collected job postings and their saved analyses, or compare 
 in the fixed public market snapshot. The backend readers for these sources are
 [job postings](../backend/app/services/copilot/job_postings.py) and
 [market demand](../backend/app/services/copilot/market_snapshot.py).
-The backend supplies this availability on each turn. Saved résumé and report questions use the active destination in the workspace.
+The backend supplies this availability on each turn. Questions about the confirmed résumé, selected gap report and saved Action plan use the active destination in the workspace.
 
 | Guide section | Implementation references |
 | --- | --- |

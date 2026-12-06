@@ -56,7 +56,7 @@ class ResumeReadArguments(Contract):
         return self
 
 
-class ReportReadArguments(Contract):
+class SelectedRoleReadArguments(Contract):
     pass
 
 

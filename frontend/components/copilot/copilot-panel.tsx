@@ -81,7 +81,7 @@ export function CopilotPanel() {
     <div className="shrink-0 border-b bg-background px-5 py-3">
       <p className="text-xs font-bold">{context ? `Target role · ${FAMILY_LABELS[context.jobFamily]}` : "General chat"}</p>
       <p className="mt-1 text-xs/5 text-muted-foreground">{state.unavailableReason ?? (context
-        ? "Ask about CareerGPS, job hunting or learning. For personal questions, Copilot can refer to your confirmed résumé or an existing skill gap report."
+        ? "Ask about CareerGPS, job hunting or learning. Copilot can explain your saved Action plan, confirmed résumé or skill gap report."
         : "Ask how to use CareerGPS, prepare for a job or learn a skill. You can start before choosing a target role.")}</p>
       <button type="button" className="mt-2 flex min-h-9 items-center gap-1 text-xs font-bold underline lg:hidden"
         onClick={() => document.getElementById(`${panelId}-page`)?.focus()}><ArrowLeft aria-hidden className="size-3" />Back to page</button>

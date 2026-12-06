@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.api.deps import get_account_service, get_token_verifier
-from app.api.routes.copilot import get_copilot_service, get_readonly_resume_source, get_readonly_report_source, router
+from app.api.routes.copilot import (
+    get_copilot_service, get_readonly_plan_source, get_readonly_report_source, get_readonly_resume_source, router,
+)
 from app.core.config import BACKEND_ROOT, CopilotSettings
 from app.core.security import AuthenticatedUser, AuthError
 from app.schemas.copilot import ReadOnlyAgentAnswer, CopilotReply, CopilotRequest
@@ -66,8 +68,9 @@ class CopilotConfigurationTests(unittest.TestCase):
     def test_main_contract_drift_is_detected(self):
         definition = agent_definition("fixture-model")
         self.assertEqual([tool["name"] for tool in definition["tools"]],
-                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course",
-                          "get_school_course", "query_public_catalog", "query_job_postings", "query_market_snapshot"])
+                         ["get_confirmed_resume", "get_skill_gap_report", "get_saved_action_plan", "get_certification",
+                          "get_online_course", "get_school_course", "query_public_catalog", "query_job_postings",
+                          "query_market_snapshot"])
         self.assertTrue(matches_contract(definition))
         for key, replacement in (
             ("tools", [{"type": "function", "name": "unregistered"}]),
@@ -123,7 +126,7 @@ class CopilotConfigurationTests(unittest.TestCase):
                 service = FoundryCopilotService(chat_settings(**change))
                 with self.assertRaises(CopilotError) as caught:
                     service.chat(chat_request(), ChatContext(
-                        user_id=USER_ID, resumes=accounts, reports=Mock(), job_family="ai_engineer"))
+                        user_id=USER_ID, resumes=accounts, reports=Mock(), plans=Mock(), job_family="ai_engineer"))
                 self.assertEqual(caught.exception.status_code, 503)
                 accounts.get_resume.assert_not_called()
         project_factory.assert_not_called()
@@ -143,8 +146,9 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual(preview[0]["role"], "main")
         self.assertEqual(preview[0]["name"], MAIN_REFERENCE["name"])
         self.assertEqual([tool["name"] for tool in preview[0]["definition"]["tools"]],
-                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course",
-                          "get_school_course", "query_public_catalog", "query_job_postings", "query_market_snapshot"])
+                         ["get_confirmed_resume", "get_skill_gap_report", "get_saved_action_plan", "get_certification",
+                          "get_online_course", "get_school_course", "query_public_catalog", "query_job_postings",
+                          "query_market_snapshot"])
         self.assertEqual(preview[0]["definition"]["model"], "fixture-model")
         guide = (BACKEND_ROOT / "app/prompts/copilot/ProductGuide.md").read_text(encoding="utf-8").strip()
         self.assertTrue(guide)
@@ -165,8 +169,10 @@ class CopilotApiTests(unittest.TestCase):
         self.manager = Mock(side_effect=AssertionError("No report lookup"))
         self.resumes = Mock()
         self.reports = Mock()
+        self.plans = Mock()
         self.app.dependency_overrides[get_readonly_resume_source] = lambda: self.resumes
         self.app.dependency_overrides[get_readonly_report_source] = lambda: self.reports
+        self.app.dependency_overrides[get_readonly_plan_source] = lambda: self.plans
         self.app.dependency_overrides[get_account_service] = lambda: (_ for _ in ()).throw(AssertionError("No write-capable account service"))
         self.app.dependency_overrides[get_skill_gap_run_manager] = self.manager
         self.app.dependency_overrides[get_token_verifier] = lambda: self.verifier
@@ -186,6 +192,7 @@ class CopilotApiTests(unittest.TestCase):
         self.assertEqual(context.user_id, USER_ID)
         self.assertIs(context.resumes, self.resumes)
         self.assertIs(context.reports, self.reports)
+        self.assertIs(context.plans, self.plans)
         self.resumes.require_account.assert_called_once_with(USER_ID)
         self.assertEqual(context.job_family, "ai_engineer")
         self.assertEqual(self.service.chat.call_args.args[0].jobFamily, "ai_engineer")
@@ -269,7 +276,9 @@ class CopilotServiceTests(unittest.TestCase):
         self.settings = chat_settings()
         self.resumes = Mock()
         self.reports = Mock()
-        self.context = ChatContext(user_id=USER_ID, resumes=self.resumes, reports=self.reports, job_family="ai_engineer")
+        self.plans = Mock()
+        self.context = ChatContext(user_id=USER_ID, resumes=self.resumes, reports=self.reports, plans=self.plans,
+                                   job_family="ai_engineer")
         self.client = MagicMock()
         self.client.__enter__.return_value = self.client
         self.client.responses.create.side_effect = [model_response()]
@@ -335,7 +344,8 @@ class CopilotServiceTests(unittest.TestCase):
         self.client.responses.create.assert_not_called()
 
     def test_direction_mismatch_stops_before_sdk_or_resume_work(self):
-        context = ChatContext(user_id=self.context.user_id, resumes=self.resumes, reports=self.reports, job_family="data_analyst")
+        context = ChatContext(user_id=self.context.user_id, resumes=self.resumes, reports=self.reports,
+                              plans=self.plans, job_family="data_analyst")
         with self.assertRaises(CopilotError) as caught:
             self.run_service(context=context)
         self.assertEqual(caught.exception.status_code, 409)

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from app.core.config import BACKEND_ROOT, CopilotSettings
 from app.schemas.copilot import CopilotReply, CopilotRequest, ReadOnlyAgentAnswer
 from app.schemas.skill_gap_web import JobFamily
+from app.services.copilot.action_plan import ReadOnlyActionPlanSource
 from app.services.copilot.readonly import ReadOnlyResumeSource
 from app.services.copilot.reports import ReadOnlyReportSource
 from app.services.copilot.read_tools import (
@@ -28,10 +29,9 @@ def _capabilities(job_family: JobFamily | None) -> dict:
                "product_help", "career_guidance", "learning_guidance", "certification_lookup",
                "online_course_lookup", "school_course_lookup", "public_catalog_query", "job_postings_read",
                "saved_job_analysis_read", "market_snapshot_read"]
-    unavailable = ["new_analysis", "scoring", "new_matching", "writes", "other_agents",
-                   "saved_plan_read", "web_search"]
+    unavailable = ["new_analysis", "scoring", "new_matching", "writes", "other_agents", "web_search"]
     saved_data = ["advice_from_saved_data", "confirmed_resume_read", "saved_skill_gap_report_read",
-                  "summarize_saved_data"]
+                  "saved_plan_read", "summarize_saved_data"]
     if job_family is None:
         unavailable.extend(saved_data)
     else:
@@ -47,6 +47,7 @@ class ChatContext:
     job_family: JobFamily | None
     resumes: ReadOnlyResumeSource
     reports: ReadOnlyReportSource
+    plans: ReadOnlyActionPlanSource
 
 
 def _output_schema(model) -> dict:
@@ -104,7 +105,7 @@ def run_readonly_conversation(client, main_reference: dict, request: CopilotRequ
         {"type": "message", "role": "developer", "content": "Copilot is available during signed-in onboarding and in the workspace "
          "top bar. In the current chat window, users can ask product, job-search and "
          "learning questions and query public resources, job postings, saved job analyses and the role market snapshot "
-         "before selecting a target role. A personal résumé or report read "
+         "before selecting a target role. Reading a personal résumé, report or saved Action plan "
          "requires a selected role. If no role is selected and the question needs saved data, explain how "
          "to choose a destination or invite the user to supply relevant details in chat. "
          "For follow-up questions about an identified job, use query_job_postings with operation detail "
@@ -230,7 +231,7 @@ class FoundryCopilotService:
                     raise CopilotError("Copilot main Agent does not match the local conversation definition. Synchronize and pin its version.", 503)
                 stage = "agent_response"
                 client = stack.enter_context(project.get_openai_client(timeout=min(30, _remaining(deadline)), max_retries=0))
-                tools = ReadOnlyTools(context.user_id, context.job_family, context.resumes, context.reports,
+                tools = ReadOnlyTools(context.user_id, context.job_family, context.resumes, context.reports, context.plans,
                                       report_id=request.reportId)
                 return run_readonly_conversation(client, reference, request, tools, deadline=deadline)
         except CopilotError as error:

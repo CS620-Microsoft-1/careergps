@@ -1511,9 +1511,10 @@ It uses the bundled product guide for UI steps and the user's supplied context f
 It can search the public resource catalog, count and group matches, and compare named entries.
 It can also query collected job postings, inspect saved job analyses and compare skill demand
 across the three career directions in the saved market snapshot.
-When a question needs personal saved facts, it can read the confirmed resume and the selected
-skill-gap report. Replies can cite those facts and then suggest a next step. Users run analyses
-and save items through the corresponding product pages.
+When a question needs personal saved facts, it can read the confirmed resume, the selected
+skill-gap report or the saved Action plan for the active role. Replies can cite those facts
+and then suggest a next step. Users run analyses and save items through the corresponding
+product pages.
 
 ### Configuration
 
@@ -1600,7 +1601,12 @@ returns an explicit status. Summaries retain the saved scores, completion time, 
 uncertainty. The report read includes the same overall `match.score` used by Gaps when available.
 The guide explains its demand-weighted average and how unscored skills are excluded.
 
-Each public query, resolved course, certification or selected report has one citation. A résumé read can
+`get_saved_action_plan` takes no arguments. The authenticated account and selected role determine
+which saved resources are visible. Copilot can explain their order on Action plan, completion
+status, the next main step and ongoing activities. An empty plan for the role is a successful
+read with zero visible items. Users can add, complete or remove items on the plan and resource pages.
+
+Each public query, resolved course, certification, selected report or saved plan has one citation. A résumé read can
 cite up to five sections. With two reads per turn, the maximum is six distinct source IDs.
 Full report data is preserved; only the displayed
 excerpt is bounded. Unknown, duplicate and missing citations are rejected. The frontend

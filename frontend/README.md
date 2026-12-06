@@ -228,8 +228,8 @@ confirmed Clear and restart, cancellation, retry and earlier-message loading.
 
 Once signed in, users can ask how to use CareerGPS, request career or learning advice, or rewrite
 supplied text before choosing a target role or uploading a résumé. In the workspace, questions
-about saved data can draw on the active destination's confirmed résumé and selected skill-gap
-report. The user performs actions such as saving resources or starting an analysis on the corresponding page.
+about saved data can draw on the active destination's confirmed résumé, selected skill-gap
+report and saved Action plan. The user performs actions such as saving resources or starting an analysis on the corresponding page.
 
 The panel queries authenticated `/copilot/capabilities`. When Copilot is disabled, unconfigured
 or capability loading fails, sending stays unavailable. See [backend setup](../backend/README.md#copilot).

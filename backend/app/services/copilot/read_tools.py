@@ -8,11 +8,12 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from app.schemas.copilot import (
-    CatalogReadArguments, CopilotSource, PublicCatalogQuery, ReportReadArguments, ResumeReadArguments,
+    CatalogReadArguments, CopilotSource, PublicCatalogQuery, SelectedRoleReadArguments, ResumeReadArguments,
     SchoolCourseReadArguments,
 )
 from app.schemas.skill_gap_web import JobFamily
 from app.schemas.copilot_jobs import JobPostingQuery, MarketSnapshotQuery
+from app.services.copilot.action_plan import ReadOnlyActionPlanSource
 from app.services.copilot.catalog_query import query_catalog
 from app.services.copilot.certifications import lookup_certification
 from app.services.copilot.job_postings import query_job_postings
@@ -54,7 +55,11 @@ def tool_definitions(export_schema) -> list[dict]:
                         "for its overall match.score, skill scores, evidence and priorities. Read it to "
                         "explain a specific displayed match. Use the product guide directly for general "
                         "questions about the formula or how to find or export a report.",
-         "parameters": export_schema(ReportReadArguments)},
+         "parameters": export_schema(SelectedRoleReadArguments)},
+        {"type": "function", "name": "get_saved_action_plan", "strict": True,
+         "description": "Read the signed-in user's saved Action plan for the selected role. "
+                        "Use for its steps in page order, completion progress and the next main step.",
+         "parameters": export_schema(SelectedRoleReadArguments)},
         {"type": "function", "name": "get_certification", "strict": True,
          "description": "Look up a certification by its name or catalog ID in the active CareerGPS catalog. "
                         "A target role is optional. Answer directly with the returned catalog fields "
@@ -153,12 +158,13 @@ def _market_evidence(data: dict) -> str:
 
 class ReadOnlyTools:
     def __init__(self, user_id: UUID, job_family: JobFamily | None,
-                 resumes: ReadOnlyResumeSource, reports: ReadOnlyReportSource,
+                 resumes: ReadOnlyResumeSource, reports: ReadOnlyReportSource, plans: ReadOnlyActionPlanSource,
                  *, report_id: str | None = None):
         self.user_id = user_id
         self.job_family = job_family
         self.resumes = resumes
         self.reports = reports
+        self.plans = plans
         self.report_id = report_id
         self.sources: dict[str, CopilotSource] = {}
         self._snapshot = None
@@ -184,7 +190,8 @@ class ReadOnlyTools:
                 raise ValueError("Invalid argument size")
             arguments = json.loads(raw_arguments, object_pairs_hook=_object, parse_constant=_constant)
             model = {"get_confirmed_resume": ResumeReadArguments,
-                     "get_skill_gap_report": ReportReadArguments,
+                     "get_skill_gap_report": SelectedRoleReadArguments,
+                     "get_saved_action_plan": SelectedRoleReadArguments,
                      "get_certification": CatalogReadArguments,
                      "get_online_course": CatalogReadArguments,
                      "get_school_course": SchoolCourseReadArguments,
@@ -228,6 +235,17 @@ class ReadOnlyTools:
                 # The complete saved report still reaches the model unchanged in data.
                 sources = [self._source(f"report:{data['run_id']}:summary", "Saved skill-gap report",
                                        _report_excerpt(data))]
+            elif name == "get_saved_action_plan":
+                if self.job_family is None:
+                    raise HTTPException(422, "Select a career direction to read its saved Action plan.")
+                data = self.plans.get_plan(self.user_id, self.job_family, report_id=self.report_id)
+                next_step = data["next_step"]
+                lines = [f"Role: {self.job_family}", f"Completed: {data['completed_count']} of {data['total']}",
+                         f"Next main step: {next_step['title'] if next_step else 'None'}"]
+                for label, group in (("Main path remaining", "ahead"), ("Alongside", "alongside"), ("Completed", "done")):
+                    if data[group]:
+                        lines.append(f"{label}: " + " → ".join(step["title"] for step in data[group]))
+                sources = [self._source(f"action-plan:{self.job_family}", "Saved Action plan", "\n".join(lines))]
             elif name in {"query_public_catalog", "query_job_postings", "query_market_snapshot"}:
                 if name == "query_job_postings":
                     data = query_job_postings(parsed)
@@ -271,8 +289,15 @@ class ReadOnlyTools:
                       "sources": [{"id": source["id"], "label": source["label"]} for source in sources]}
             if name == "get_school_course" and "credits" not in data:
                 result["message"] = "This course is recorded, but its credits cannot be verified from the catalog."
+            available = min(MAX_TOOL_CHARACTERS, 100_000 - self._characters)
             encoded = json.dumps(result, ensure_ascii=False, default=str)
-            if len(encoded) > MAX_TOOL_CHARACTERS or self._characters + len(encoded) > 100_000:
+            if name == "get_saved_action_plan" and len(encoded) > available:
+                # Keep every saved title, group and the full next step even for a large roadmap.
+                result["data"] = {**data, **{group: [{"title": step["title"]} for step in data[group]]
+                                              for group in ("done", "ahead", "alongside")}}
+                result["message"] = "For this long plan, each group lists its saved titles in page order."
+                encoded = json.dumps(result, ensure_ascii=False, default=str)
+            if len(encoded) > available:
                 raise HTTPException(503, "The result is too large for this turn. Narrow the request or ask for fewer items.")
             self._characters += len(encoded)
             for source in sources:

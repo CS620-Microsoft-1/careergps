@@ -7,8 +7,10 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import and_, select
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.models import Destination, Resume, SkillGapRunRecord
+from app.schemas.skill_gap_web import JobFamily
 from app.services.copilot.readonly import (
     CopilotReadOnlyError, ReadOnlyDatabaseSource, ResumeSnapshot, canonical_hash, confirmed_resume_data,
 )
@@ -76,45 +78,56 @@ def _public_data(value):
     return value
 
 
+def selected_run(session: Session, user_id: UUID, family: JobFamily, report_id: str):
+    """Capture the page-selected run and its current résumé in the caller's read transaction."""
+    if not isinstance(report_id, str) or not _RUN_ID.fullmatch(report_id):
+        raise HTTPException(422, "The saved report identifier is invalid.")
+    run = SkillGapRunRecord
+    query = (
+        select(run.resume_id, run.resume_hash, run.reviewed_resume_snapshot, run.report, run.status,
+               run.created_at, run.completed_at, run.calculation_fingerprint,
+               Resume.id.label("current_resume_id"), Resume.confirmed_data)
+        .select_from(run)
+        .join(Destination, and_(Destination.user_id == run.user_id, Destination.job_family == run.job_family))
+        .join(Resume, and_(Resume.id == Destination.resume_id, Resume.user_id == Destination.user_id))
+        .where(run.id == UUID(hex=report_id), run.user_id == user_id, run.job_family == family)
+    )
+    return session.execute(query).one_or_none()
+
+
+def verified_report(row, user_id: UUID, family: JobFamily, *, snapshot: ResumeSnapshot | None = None) -> dict | None:
+    """Return a verified report, or None for an owned selected run that did not complete."""
+    if row is None:
+        raise HTTPException(404, "The selected skill-gap report is unavailable for this career direction.")
+    if (row.resume_id != row.current_resume_id
+            or canonical_hash(confirmed_resume_data(row.confirmed_data)) != row.resume_hash
+            or (snapshot is not None and (row.resume_id != snapshot.id or row.resume_hash != snapshot.resume_hash))):
+        raise HTTPException(409, "The selected skill-gap report is for a different resume version.")
+    if row.status in ("queued", "running", "failed"):
+        return None
+    if (row.status != "completed" or row.completed_at is None or row.completed_at < row.created_at
+            or not row.calculation_fingerprint or canonical_hash(row.reviewed_resume_snapshot) != row.resume_hash):
+        raise ValueError("Invalid saved report metadata")
+    report = row.report
+    if (not isinstance(report, dict) or report.get("user_id") != str(user_id)
+            or report.get("resume_id") != str(row.resume_id) or report.get("job_family") != family
+            or report.get("database_used") is not True):
+        raise ValueError("Saved report ownership does not match")
+    return report
+
+
 class ReadOnlyReportSource(ReadOnlyDatabaseSource):
     def get_report(self, snapshot: ResumeSnapshot, *, report_id: str | None = None) -> dict:
         # Gaps selects the run for the current workflow. Looking up a different "latest"
         # run here could surface a historical report when the page has none.
         if report_id is None:
             raise HTTPException(404, "No skill-gap report is currently selected. Wait for Gaps to load and try again.")
-        if not isinstance(report_id, str) or not _RUN_ID.fullmatch(report_id):
-            raise HTTPException(422, "The saved report identifier is invalid.")
-
-        run = SkillGapRunRecord
-        query = (
-            select(run.resume_id, run.resume_hash, run.reviewed_resume_snapshot, run.report, run.status,
-                   run.created_at, run.completed_at, run.calculation_fingerprint,
-                   Resume.id.label("current_resume_id"), Resume.confirmed_data)
-            .select_from(run)
-            .join(Destination, and_(Destination.user_id == run.user_id, Destination.job_family == run.job_family))
-            .join(Resume, and_(Resume.id == Destination.resume_id, Resume.user_id == Destination.user_id))
-            .where(run.id == UUID(hex=report_id), run.user_id == snapshot.user_id, run.job_family == snapshot.job_family)
-        )
         try:
             with self._session() as session:
-                row = session.execute(query).one_or_none()
-            if row is None:
-                raise HTTPException(404, "The selected skill-gap report is unavailable for this career direction.")
-            if (row.resume_id != snapshot.id or row.current_resume_id != snapshot.id
-                    or row.resume_hash != snapshot.resume_hash
-                    or canonical_hash(confirmed_resume_data(row.confirmed_data)) != snapshot.resume_hash):
-                raise HTTPException(409, "The selected skill-gap report is for a different resume version.")
-
-            if row.status in ("queued", "running", "failed"):
+                row = selected_run(session, snapshot.user_id, snapshot.job_family, report_id)
+            report = verified_report(row, snapshot.user_id, snapshot.job_family, snapshot=snapshot)
+            if report is None:
                 raise HTTPException(409, f"The selected skill-gap analysis is {row.status}. No completed report was read.")
-            if (row.status != "completed" or row.completed_at is None or row.completed_at < row.created_at
-                    or not row.calculation_fingerprint or canonical_hash(row.reviewed_resume_snapshot) != row.resume_hash):
-                raise ValueError("Invalid saved report metadata")
-            report = row.report
-            if (not isinstance(report, dict) or report.get("user_id") != str(snapshot.user_id)
-                    or report.get("resume_id") != str(snapshot.id) or report.get("job_family") != snapshot.job_family
-                    or report.get("database_used") is not True):
-                raise ValueError("Saved report ownership does not match")
             projected = _project_report(report)
             result = {
                 "run_id": report_id, "resume_id": str(snapshot.id), "job_family": snapshot.job_family,

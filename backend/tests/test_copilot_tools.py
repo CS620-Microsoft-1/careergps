@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 from openai.types.responses import ResponseFunctionToolCall
 
 from app.api.deps import get_account_service, get_token_verifier
-from app.api.routes.copilot import get_copilot_service, get_readonly_resume_source, get_readonly_report_source, router
+from app.api.routes.copilot import (
+    get_copilot_service, get_readonly_plan_source, get_readonly_report_source, get_readonly_resume_source, router,
+)
 from app.core.config import CopilotSettings
 from app.core.security import AuthenticatedUser
 from app.schemas.copilot import CopilotRequest
@@ -62,6 +64,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.addCleanup(self.network.stop)
         self.resumes = Mock()
         self.reports = Mock()
+        self.plans = Mock()
         self.snapshot = SimpleNamespace(id=RESUME, user_id=USER, job_family=FAMILY,
             filename="saved.pdf", confirmed_at=datetime(2026, 11, 17, tzinfo=timezone.utc),
             confirmed_data={"technical_skills": [" Python ", "SQL", "SQL"],
@@ -88,7 +91,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.now = 0
 
     def make_tools(self):
-        return ReadOnlyTools(USER, FAMILY, self.resumes, self.reports, report_id=RUN)
+        return ReadOnlyTools(USER, FAMILY, self.resumes, self.reports, self.plans, report_id=RUN)
 
     def run_chat(self, *responses, chat_request=None, deadline=60):
         self.client.responses.create.side_effect = responses
@@ -137,9 +140,8 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.assertTrue({"product_help", "career_guidance", "learning_guidance",
                                  "advice_from_saved_data", "certification_lookup", "online_course_lookup",
                                  "public_catalog_query", "job_postings_read", "saved_job_analysis_read",
-                                 "market_snapshot_read"} <= enabled)
-                self.assertTrue({"saved_plan_read", "writes",
-                                 "other_agents", "new_analysis"} <= unavailable)
+                                 "market_snapshot_read", "saved_plan_read"} <= enabled)
+                self.assertTrue({"writes", "other_agents", "new_analysis"} <= unavailable)
                 self.assertNotIn("recommendations", unavailable)
                 self.assertEqual(reply.text, answer)
                 self.assertEqual(reply.sources, [])
@@ -147,7 +149,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.reports.get_report.assert_not_called()
 
     def test_no_role_chat_can_answer_without_personal_tools_or_sources(self):
-        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports, self.plans)
         current = request(question="How should I start learning SQL?", jobFamily=None)
         reply = self.run_chat(response(answer={"text": "Start with SELECT.", "source_ids": []}), chat_request=current)
         self.assertIsNone(reply.jobFamily)
@@ -165,12 +167,42 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.assertIn("school_course_lookup", payload["capabilities"]["enabled"])
         self.assertIn("confirmed_resume_read", payload["capabilities"]["unavailable"])
         self.assertIn("saved_skill_gap_report_read", payload["capabilities"]["unavailable"])
+        self.assertIn("saved_plan_read", payload["capabilities"]["unavailable"])
         for attempt in (response(function()), response(function("get_skill_gap_report")),
+                        response(function("get_saved_action_plan")),
                         response(answer={"text": "From your résumé.", "source_ids": [RESUME_SOURCE]})):
             with self.subTest(output=attempt.output), self.assertRaises(CopilotError):
                 self.run_chat(attempt, chat_request=current)
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
+        self.plans.get_plan.assert_not_called()
+
+    def test_saved_plan_uses_authenticated_scope_and_backend_evidence(self):
+        saved = {"title": "Pandas"}
+        self.plans.get_plan.return_value = {"total": 1, "completed_count": 0, "next_step": saved,
+                                            "ahead": [saved], "done": [], "alongside": []}
+        with self.assertRaises(ToolContractError):
+            self.tools.execute("get_saved_action_plan", '{"user_id":"other-user"}')
+        self.plans.get_plan.assert_not_called()
+        reply = self.run_chat(response(function("get_saved_action_plan")),
+                              response(answer={"text": "Next up is Pandas.", "source_ids": [f"action-plan:{FAMILY}"]}),
+                              chat_request=request(question="Explain my saved Action plan.", reportId=RUN))
+        self.plans.get_plan.assert_called_once_with(USER, FAMILY, report_id=RUN)
+        self.assertEqual(reply.sources[0].label, "Saved Action plan")
+        self.assertIn("Next main step: Pandas", reply.sources[0].excerpt)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_large_plan_preserves_every_title_and_the_next_step(self):
+        steps = [{"title": f"Course {i}", "description": "Course details " * 70} for i in range(200)]
+        self.plans.get_plan.return_value = {"total": 200, "completed_count": 1, "next_step": steps[1],
+                                            "ahead": steps[1:-1], "done": steps[:1], "alongside": steps[-1:]}
+        result = self.tools.execute("get_saved_action_plan", "{}")
+        self.assertEqual(result["status"], "ok")
+        plan = result["data"]
+        self.assertEqual(plan["next_step"], steps[1])
+        ordered = plan["done"] + plan["ahead"] + plan["alongside"]
+        self.assertEqual([step["title"] for step in ordered], [step["title"] for step in steps])
 
     def test_named_certification_is_cited_without_reading_personal_data(self):
         name = "IEEE CS Certified Software Professional, Level 1"
@@ -181,7 +213,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         for role in (None, FAMILY):
             with self.subTest(role=role), patch("app.services.copilot.read_tools.lookup_certification",
                                               return_value=record) as lookup:
-                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports, self.plans)
                 reply = self.run_chat(response(function("get_certification", {"query": name})),
                     response(answer={"text": "The catalog lists an exam fee of USD 395.", "source_ids": [source_id]}),
                     chat_request=request(question=f"tell me about {name}", jobFamily=role))
@@ -200,7 +232,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         source_id = "online_course:kaggle-pandas"
         for role, query in ((None, "Kaggle Learn Pandas"), (FAMILY, "Pandas")):
             with self.subTest(role=role, query=query):
-                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports, self.plans)
                 reply = self.run_chat(response(function("get_online_course", {"query": query})),
                     response(answer={"text": "The catalog lists Pandas from Kaggle Learn.", "source_ids": [source_id]}),
                     chat_request=request(question=f"Tell me about {query}", jobFamily=role))
@@ -218,7 +250,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         source_id = "school_course:uw-cs-564"
         for role in (None, FAMILY):
             with self.subTest(role=role):
-                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports, self.plans)
                 reply = self.run_chat(response(function("get_school_course", arguments)),
                     response(answer={"text": "The catalog lists 4 credits.", "source_ids": [source_id]}),
                     chat_request=request(question="What does COMP SCI 564 at UW–Madison cover? How many credits?",
@@ -233,7 +265,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.reports.get_report.assert_not_called()
 
     def test_missing_school_course_returns_unverified_and_issues_no_citation(self):
-        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports, self.plans)
         args = {"school": "UW–Madison", "course_code": "COMP SCI 987"}
         result = self.tools.execute("get_school_course", json.dumps(args))
         self.assertEqual(result["status"], "not_found")
@@ -253,7 +285,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         arguments = {"operation": "count", "types": ["school_course"], "school": "UW–Madison"}
         for role in (None, FAMILY):
             with self.subTest(role=role):
-                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports, self.plans)
                 def complete_count(*, input, **kwargs):
                     if input[-1]["type"] != "function_call_output":
                         return response(function("query_public_catalog", arguments))
@@ -285,7 +317,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
             for role in (None, FAMILY):
                 with self.subTest(tool=name, role=role), patch(
                         "app.services.copilot.read_tools.query_job_postings", return_value=counts):
-                    self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                    self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports, self.plans)
 
                     def respond(*, input, **kwargs):
                         if input[-1]["type"] != "function_call_output":
@@ -304,7 +336,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.reports.get_report.assert_not_called()
 
     def test_job_followup_can_correct_parameters_and_use_the_collected_description(self):
-        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports, self.plans)
         history = [{"role": "assistant", "text": "The Build Engineer posting is at Sample Company."}]
         current = request(question="What skills does it require?", history=history, jobFamily=None)
         record = {"title": "Build Engineer", "company": "Sample Company", "url": "https://example.test/jobs/1",
@@ -375,7 +407,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
             query.assert_not_called()
 
     def test_no_role_cannot_mix_a_catalog_read_with_a_private_read(self):
-        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports, self.plans)
         with patch("app.services.copilot.read_tools.lookup_certification") as lookup, self.assertRaises(CopilotError):
             self.run_chat(response(function("get_certification", {"query": "Example"}),
                                    function("get_skill_gap_report", call_id="read-2")),
@@ -640,6 +672,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
         app.dependency_overrides[get_token_verifier] = lambda: verifier
         app.dependency_overrides[get_readonly_resume_source] = lambda: self.resumes
         app.dependency_overrides[get_readonly_report_source] = lambda: self.reports
+        app.dependency_overrides[get_readonly_plan_source] = lambda: self.plans
         app.dependency_overrides[get_copilot_service] = lambda: FoundryCopilotService(settings)
         app.dependency_overrides[get_account_service] = lambda: (_ for _ in ()).throw(
             AssertionError("The chat must not acquire a write-capable account service"))
