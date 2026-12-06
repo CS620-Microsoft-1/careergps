@@ -4,7 +4,6 @@ Only fixed server-owned queries are exposed; identity is provided by the backend
 """
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 import hashlib
@@ -22,6 +21,11 @@ from sqlalchemy.sql import visitors
 from app.models import Destination, Resume, User
 from app.schemas.resume import ResumeClassification
 from app.schemas.skill_gap_web import JobFamily
+
+
+def confirmed_resume_data(value: object) -> dict:
+    return ResumeClassification.model_validate(value).model_dump(mode="json")
+
 
 def canonical_hash(value: object) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
@@ -65,7 +69,7 @@ def _reject_flush(session, flush_context, instances):
     raise CopilotReadOnlyError("Copilot read sessions cannot flush changes.")
 
 
-class ReadOnlyResumeSource:
+class ReadOnlyDatabaseSource:
     def __init__(self, session_factory: Callable[[], Session]) -> None:
         self.session_factory = session_factory
 
@@ -97,6 +101,8 @@ class ReadOnlyResumeSource:
                     event.remove(session, "before_commit", _reject_commit)
                     event.remove(session, "before_flush", _reject_flush)
 
+
+class ReadOnlyResumeSource(ReadOnlyDatabaseSource):
     @staticmethod
     def _owner(user_id: UUID) -> UUID:
         try:
@@ -132,7 +138,7 @@ class ReadOnlyResumeSource:
                 if row is None:
                     raise HTTPException(404, "No confirmed resume is saved for this career direction.")
                 try:
-                    confirmed = ResumeClassification.model_validate(deepcopy(row["confirmed_data"])).model_dump(mode="json")
+                    confirmed = confirmed_resume_data(row["confirmed_data"])
                     return ResumeSnapshot(
                         id=row["id"], user_id=owner, filename=row["original_filename"],
                         job_family=job_family, confirmed_data=confirmed,

@@ -39,11 +39,13 @@ describe("LoginForm", () => {
   });
 
   it("signs in and goes to the student's home", async () => {
-    signInWithPassword.mockResolvedValue({ error: null });
+    const signedInUser = { id: "auth-user-1" };
+    signInWithPassword.mockResolvedValue({ data: { user: signedInUser }, error: null });
     renderForm();
     await fillIn("student@example.edu", "correct horse");
     expect(signInWithPassword).toHaveBeenCalledWith({ email: "student@example.edu", password: "correct horse" });
     await vi.waitFor(() => expect(replace).toHaveBeenCalledWith("/dashboard"));
+    expect(homeFor).toHaveBeenCalledWith(null, signedInUser.id);
   });
 
   it("shows the sign-in error and stays on the page", async () => {

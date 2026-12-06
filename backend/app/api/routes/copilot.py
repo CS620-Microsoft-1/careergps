@@ -4,7 +4,7 @@ from time import monotonic
 from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.deps import get_current_user
-from app.core.config import BACKEND_ROOT, CopilotSettings
+from app.core.config import CopilotSettings
 from app.core.security import AuthenticatedUser
 from app.schemas.copilot import CopilotCapabilities, CopilotReply, CopilotRequest
 from app.services.copilot.agent import ChatContext, CopilotError, FoundryCopilotService
@@ -23,7 +23,9 @@ def start_copilot_turn() -> float:
 
 
 def get_readonly_report_source() -> ReadOnlyReportSource:
-    return ReadOnlyReportSource(BACKEND_ROOT / "local_results" / "web_skill_gaps")
+    from app.db.session import SessionLocal
+
+    return ReadOnlyReportSource(SessionLocal)
 
 
 def get_readonly_resume_source() -> ReadOnlyResumeSource:

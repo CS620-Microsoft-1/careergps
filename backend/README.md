@@ -1539,18 +1539,17 @@ identity or saved-data payload is accepted. `GET /copilot/capabilities` exposes 
 and binding readiness without a model call. The intermediate `GET /copilot/resume` debugging
 endpoint has been removed; product testing takes place in chat.
 
-Resume queries use a new private PostgreSQL transaction set to `READ ONLY`. Fixed SELECTs
-check user, direction and resume ownership; raw SQL, writes, locking queries, commit and
-flush are blocked. The transaction is rolled back and closed before model work continues.
-The reader never borrows a write-capable AccountService. Existing account-edit features and
-the shared database role remain unchanged.
+Resume and report queries each use a private PostgreSQL transaction set to `READ ONLY`.
+Fixed SELECTs check user, direction and resume ownership. The reader blocks raw SQL, writes,
+locking queries, commit and flush. It rolls back and closes the transaction before model work
+continues.
 
 The resume tool projects only requested technical skills, education, work/research experience
-and projects. Saved contact details are not sent in that projection. Report tools read existing
-local JSON under `local_results/web_skill_gaps`; they never create directories, recover jobs,
-recompute scores, start analysis or resolve cloud versions. Missing, stale, unfinished and
-failed reports are explicit. Saved report time and version do not certify today's algorithm
-or live market data. Pending/unscored results remain pending, not zero or proof of inability.
+and projects. Gaps supplies the selected report ID. Copilot reads the same `skill_gap_runs.report`
+after checking the authenticated owner, direction, current resume ID and confirmed content.
+When Gaps has no selected report, or the selected run is stale, unfinished or failed, the tool
+returns an explicit status. Summaries retain the saved scores, completion time, version and
+uncertainty. Unscored results remain unscored.
 
 Reports have one document-level citation and resumes at most five section citations, so a
 turn offers at most six valid source IDs. Full report data is preserved; only the displayed

@@ -7,6 +7,7 @@ import { usePlan } from "@/components/plan/plan-provider";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { resources, resume, run, user } from "@/test/fixtures";
 
+vi.mock("@/components/copilot/copilot-provider", () => ({ useCopilot: () => ({ state: { open: false } }) }));
 vi.mock("@/components/plan/plan-provider", () => ({ usePlan: vi.fn() }));
 vi.mock("@/components/skill-gaps/skill-gap-provider", () => ({ useSkillGapAnalysis: vi.fn() }));
 // No course is marked taken, so every resource in the fixtures stays in the lists.
