@@ -1,4 +1,4 @@
-"""Offline v9 configuration, authentication and pinned-service checks."""
+"""Offline Copilot configuration, authentication and pinned-service checks."""
 import json
 from io import StringIO
 import os
@@ -16,7 +16,7 @@ from pydantic import ValidationError
 
 from app.api.deps import get_account_service, get_token_verifier
 from app.api.routes.copilot import get_copilot_service, get_readonly_resume_source, get_readonly_report_source, router
-from app.core.config import CopilotSettings
+from app.core.config import BACKEND_ROOT, CopilotSettings
 from app.core.security import AuthenticatedUser, AuthError
 from app.schemas.copilot import ReadOnlyAgentAnswer, CopilotReply, CopilotRequest
 from app.services.copilot.agent import (
@@ -118,6 +118,10 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual(preview[0]["name"], MAIN_REFERENCE["name"])
         self.assertEqual([tool["name"] for tool in preview[0]["definition"]["tools"]], ["get_confirmed_resume", "get_skill_gap_report"])
         self.assertEqual(preview[0]["definition"]["model"], "fixture-model")
+        guide = (BACKEND_ROOT / "app/prompts/copilot/ProductGuide.md").read_text(encoding="utf-8").strip()
+        self.assertTrue(guide)
+        self.assertIn(guide, preview[0]["definition"]["instructions"])
+        self.assertTrue(matches_contract(preview[0]["definition"]))
         project.assert_not_called()
         credential.assert_not_called()
 
@@ -262,10 +266,11 @@ class CopilotServiceTests(unittest.TestCase):
         self.resumes.get_snapshot.assert_not_called()
 
 
-    def test_main_contract_drift_stops_before_model_call(self):
+    def test_pinned_version_missing_product_guide_stops_before_model_call(self):
         def drifted_version(name, version, **kwargs):
             definition = self.saved_version(name, version, **kwargs).definition.as_dict()
-            definition["instructions"] = "Outdated instructions"
+            guide = (BACKEND_ROOT / "app/prompts/copilot/ProductGuide.md").read_text(encoding="utf-8").strip()
+            definition["instructions"] = definition["instructions"].replace(guide, "")
             return SimpleNamespace(definition=SimpleNamespace(as_dict=lambda: definition))
         self.project.agents.get_version.side_effect = drifted_version
         with self.assertRaises(CopilotError) as caught:

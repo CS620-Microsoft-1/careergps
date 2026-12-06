@@ -21,10 +21,13 @@ class ToolContractError(ValueError):
 def tool_definitions(export_schema) -> list[dict]:
     return [
         {"type": "function", "name": "get_confirmed_resume", "strict": True,
-         "description": "Read selected sections of the caller's confirmed resume for the selected career direction. Read-only; no identity, SQL or resume ID arguments.",
+         "description": "Use only when an answer needs facts from the caller's confirmed resume. "
+                        "Request the needed sections for the selected career direction.",
          "parameters": export_schema(ResumeReadArguments)},
         {"type": "function", "name": "get_skill_gap_report", "strict": True,
-         "description": "Read the existing skill-gap report matching the caller, selected direction and current confirmed resume. Does not run analysis, recompute scores or generate recommendations.",
+         "description": "Read the selected existing report for the caller's direction and confirmed resume "
+                        "when an answer needs its saved scores, evidence or priorities. For directions on "
+                        "finding or exporting a report, use the product guide directly.",
          "parameters": export_schema(ReportReadArguments)},
     ]
 

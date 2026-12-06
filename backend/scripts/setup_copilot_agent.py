@@ -43,7 +43,7 @@ def main():
             version.definition.as_dict().get(key) == value for key, value in definition.items())), None)
         version = existing or project.agents.create_version(
             agent_name=name, definition=PromptAgentDefinition(definition),
-            description="CareerGPS Copilot single main Agent with authenticated resume and saved-report reads only.",
+            description="CareerGPS product help, career and learning advice, and authenticated saved-data Q&A.",
         )
         print(f"ORCHESTRATOR_FOUNDRY_AGENT_NAME={version.name}")
         print(f"ORCHESTRATOR_FOUNDRY_AGENT_VERSION={version.version}")

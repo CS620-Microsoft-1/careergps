@@ -1,4 +1,4 @@
-"""Authenticate one v9 read-only conversation turn."""
+"""Authenticate a Copilot conversation turn."""
 from time import monotonic
 
 from fastapi import APIRouter, Depends, HTTPException, Response

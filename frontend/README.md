@@ -226,10 +226,10 @@ Open Copilot in the existing dashboard navigation, using the same CareerGPS logi
 retains its layout, one ongoing conversation, account-scoped localStorage history/draft,
 confirmed Clear and restart, cancellation, retry and earlier-message loading.
 
-Only the formal v9 backend mode remains. It supports conversation, rewriting supplied text,
-and read-only questions about the current direction's saved resume or existing skill-gap
-report. It cannot save changes, start analysis or generate recommendations. There is no local
-scripted product demo or v8 fallback; test fixtures remain inside the offline tests.
+With the matching backend Agent version, users can ask how to use CareerGPS, request career or
+learning advice, or rewrite supplied text. Questions about the user's saved situation can draw
+on the current direction's confirmed resume and selected skill-gap report. The user performs
+actions such as saving resources or starting an analysis on the corresponding page.
 
 The panel queries authenticated `/copilot/capabilities`. When Copilot is disabled, unconfigured
 or capability loading fails, sending stays unavailable. See [backend setup](../backend/README.md#copilot).

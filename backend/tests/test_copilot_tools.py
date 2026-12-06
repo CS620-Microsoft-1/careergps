@@ -113,6 +113,37 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
 
+    def test_navigation_and_advice_accept_direct_replies_without_personal_reads(self):
+        cases = [
+            ("在哪里下载我的路线图？", [], "打开 Action plan，选择 Export PDF。"),
+            ("How can I compare software and data analyst roles?", [],
+             "Compare their day-to-day work and try a small project for each."),
+            ("那这周可以怎样练习？", [{"role": "user", "text": "我想学 SQL，每周有两小时。"}],
+             "可以先用两张小表练习 JOIN，再检查结果。"),
+        ]
+        for question, history, answer in cases:
+            with self.subTest(question=question):
+                self.client.responses.reset_mock()
+                reply = self.run_chat(response(answer={"text": answer, "source_ids": []}),
+                                      chat_request=request(question=question, history=history))
+                self.client.responses.create.assert_called_once()
+                call = self.client.responses.create.call_args.kwargs
+                self.assertEqual(call["extra_body"]["agent_reference"], REFERENCE)
+                payload = json.loads(call["input"][0]["content"])
+                self.assertEqual(payload["question"], question)
+                self.assertEqual(payload["history"], history)
+                enabled = set(payload["capabilities"]["enabled"])
+                unavailable = set(payload["capabilities"]["unavailable"])
+                self.assertTrue({"product_help", "career_guidance", "learning_guidance",
+                                 "advice_from_saved_data"} <= enabled)
+                self.assertTrue({"resource_catalog_read", "saved_plan_read", "writes",
+                                 "other_agents", "new_analysis"} <= unavailable)
+                self.assertNotIn("recommendations", unavailable)
+                self.assertEqual(reply.text, answer)
+                self.assertEqual(reply.sources, [])
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
     def test_resume_read_replays_reasoning_and_tool_result_then_returns_backend_citation(self):
         reasoning = {"type": "reasoning", "id": "reasoning-1", "summary": [], "encrypted_content": "opaque-content"}
         first = response(reasoning, function())
@@ -144,11 +175,15 @@ class ReadOnlyConversationTests(unittest.TestCase):
             self.assertNotIn("previous_response_id", call.kwargs)
             self.assertNotIn("conversation", call.kwargs)
 
-    def test_report_read_preserves_saved_scores_uncertainty_and_validated_page_selector(self):
+    def test_report_based_advice_preserves_saved_scores_uncertainty_and_validated_page_selector(self):
         before = deepcopy(self.saved_report)
         reply = self.run_chat(response(function("get_skill_gap_report")),
-            response(answer={"text": "The saved SQL gap is 0.5; deployment remains unscored.", "source_ids": [REPORT_SOURCE]}))
+            response(answer={"text": "Your saved SQL gap is 0.5. Try a query exercise. Deployment remains unscored.",
+                             "source_ids": [REPORT_SOURCE]}),
+            chat_request=request(question="Based on my saved gap report, what should I practice?", reportId=RUN))
         self.reports.get_report.assert_called_once_with(self.snapshot, report_id=RUN)
+        self.assertEqual(self.tools.executions, 1)
+        self.assertEqual([source.id for source in reply.sources], [REPORT_SOURCE])
         tool_output = next(item for item in self.client.responses.create.call_args.kwargs["input"]
                            if item.get("type") == "function_call_output")
         self.assertEqual(json.loads(tool_output["output"])["data"]["report"], before["report"])

@@ -1506,18 +1506,19 @@ the total reported by `unittest` includes skipped tests.
 
 ## Copilot
 
-Copilot uses one pinned `orchestrator-chatbot` for conversation, rewriting and read-only
-questions about the caller's confirmed resume or existing skill-gap report. The current
-configuration is v9 with `gpt-6-luna`. The local definition matches that saved cloud contract;
-cleanup does not update or delete cloud versions. Earlier main versions and `copilot-chatbot`
-remain in Foundry, but this runtime has no v8 or two-Agent execution branch.
+One pinned `orchestrator-chatbot` answers questions about CareerGPS, job searches and learning.
+It uses the bundled product guide for UI steps and the user's supplied context for general advice.
+When a question needs personal saved facts, it can read the confirmed resume and the selected
+skill-gap report. Replies can cite those facts and then suggest a next step. Users run analyses
+and save items through the corresponding product pages.
 
 ### Configuration
 
 Set `ORCHESTRATOR_FOUNDRY_PROJECT_ENDPOINT`, `ORCHESTRATOR_FOUNDRY_AGENT_NAME`, a concrete
 `ORCHESTRATOR_FOUNDRY_AGENT_VERSION`, and `COPILOT_READONLY_ENABLED=true` in private `.env`.
-The enable flag defaults to false and disables Copilot; it does not select a legacy mode.
-The sole prompt is `app/prompts/copilot/Instructions.md`, whose content is unchanged from v9.
+The enable flag defaults to false. The versioned Agent instructions combine
+[answering rules](app/prompts/copilot/Instructions.md) and the
+[product guide](app/prompts/copilot/ProductGuide.md). Both ship with the backend image.
 
 Preview the definition without cloud access:
 
@@ -1525,9 +1526,11 @@ Preview the definition without cloud access:
 .venv/bin/python -B -m scripts.setup_copilot_agent --model gpt-6-luna --dry-run
 ```
 
-Removing `--dry-run` creates/reuses a main version and requires explicit cloud authorization.
-The script does not update `.env` or run inference. Local cleanup needs no cloud update.
-Each chat turn checks the pinned saved instructions, tools and output schema before inference.
+To roll out new rules or guide content, synchronize the definition of the same Agent using
+the setup command without `--dry-run`. Set `ORCHESTRATOR_FOUNDRY_AGENT_VERSION` to the version
+the script reports and restart the backend with the matching code. Every chat turn checks the
+pinned instructions, tools and output schema before inference. The previous v9 definition
+will return HTTP 503 with this code until the matching version is pinned.
 
 ### Authentication and data access
 
