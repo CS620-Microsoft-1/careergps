@@ -62,6 +62,9 @@ to the existing placeholder dashboard. Refreshing during Review also discards th
 | `npm run test:components` | Component tests (Vitest and Testing Library); `npm run test:components:watch` reruns on save |
 | `npm run test:e2e` | End-to-end tests (Playwright); `npm run test:e2e:ui` opens the Playwright UI |
 
+`npm test` needs Node 22.18 or newer (it runs `.mts` files with Node's built-in type stripping);
+on an older Node 22, run `NODE_OPTIONS=--experimental-strip-types npm test`.
+
 Pull requests to `dev` that touch `frontend/` run all of these, plus lint, typecheck and build
 (`.github/workflows/frontend-tests.yml`).
 
@@ -102,6 +105,7 @@ components/ui/       shadcn/ui primitives (owned source, restyle freely)
 components/layout/   app shell: sidebar, topbar, mobile nav, user menu, page header, backend status
 components/auth/     login, signup, onboarding pieces
 components/copilot/ Non-modal Copilot dock and continuous conversation
+components/plan/     action plan page, saved-plan state, suggested plan
 components/common/   shared building blocks (logo, form fields, empty states)
 lib/                 nav items, form options, validation schemas, utilities
 lib/api/             every call to the backend API (see "Connect to the backend")
@@ -133,11 +137,32 @@ Accounts live in Supabase Auth (SPEC-001). Set `NEXT_PUBLIC_SUPABASE_URL` and
   code on), which creates the session and calls `POST /me`.
 - `/login` calls `signInWithPassword`, then `POST /me` too if sign-up wasn't finished yet.
 - `proxy.ts` refreshes the session cookies and redirects: logged out → `/login` for app pages,
-  logged in → `/dashboard` from `/login` and `/signup`. The API checks the token again on every call.
+  logged in → `/dashboard` from `/login`, `/signup` and `/forgot-password`. The API checks the token again on every call.
 - `lib/supabase/client.ts` registers the access token with `lib/api/client.ts`, so every API call
   sends `Authorization: Bearer <token>`.
+- **Profile → Delete account** permanently deletes the account after the student types their email
+  (`components/profile/delete-account.tsx`, `DELETE /me`). It then signs out locally and loads
+  `/login?deleted=1`, which shows "Your account has been deleted." If the backend has no
+  `SUPABASE_SERVICE_ROLE_KEY`, the dialog says deletion isn't available right now.
 - Supabase's built-in mailer sends 2 emails an hour, only to members of the Supabase organization.
   For testing, create confirmed users in Supabase → Authentication → Users instead.
+
+### Password reset
+
+- "Forgot password?" on `/login` opens `/forgot-password` (with the typed email as `?email=`),
+  which calls `resetPasswordForEmail`. It always shows "Check your inbox", whether or not the
+  account exists; only rate limits, invalid emails and network errors are shown.
+- The email links to `/auth/reset?token_hash=…&type=recovery`. That page asks for the new password
+  twice and only then calls `verifyOtp` (type `recovery`) and `updateUser`, so a mail scanner that
+  opens the link can't use it up. Other sessions are then signed out and the student goes to
+  their home page. A used or expired link offers a new one.
+- One-time Supabase setup (dashboard, shared project):
+  1. **Authentication → Emails → Templates → Reset password:** paste the body of
+     `docs/supabase/reset-password.html`. Without it, Supabase's default link has no `token_hash`
+     and `/auth/reset` rejects it as incomplete.
+  2. **Authentication → URL Configuration → Redirect URLs:** add `http://localhost:3000/auth/reset`
+     and `<deployed frontend>/auth/reset`.
+  3. **Site URL** must be the deployed frontend, or email links will point to localhost.
 
 The **backend status badge** (bottom of the sidebar, and in the account menu on small screens)
 shows whether the app can reach the API and database. Hover it for details.
@@ -237,3 +262,21 @@ entries and literal resume-receipt text remain readable; no new Markdown depende
 
 Validation: run `npm test`, `npm run typecheck` and relevant ESLint. Network and Supabase are
 mocked by the unit tests; a real cross-tab account-switch check remains a manual acceptance step.
+
+Resource picks on Resources and suggested steps on Action plan show a short
+explanation on each card. Keep these explanations inline.
+
+## Suggested action plan
+
+On `/plan`, **Suggest a plan** (or "or let us suggest a plan" on an empty plan) opens
+`components/plan/suggested-plan.tsx`, which calls `streamActionPlanSuggestions` (`lib/api/action-plans.ts`,
+backend `POST /action-plans/suggestions/stream`). A first plan can take up to a minute, so
+`components/plan/plan-building.tsx` shows the real build stages as they stream in: the gaps read, the
+shortlist counts, the mentor choosing (cycling through real shortlisted titles), then the check. There's
+no progress percentage, only elapsed time. A repeat is cached and comes back at once. Each card has its
+own **Add to plan**, which saves it like any resource, so it slots in by gap.
+Each card shows its type as a tag and its details as provider, then `time` · `cost` · `level` (backend
+`Resource` fields; a type without one skips it), with time and cost in `font-mono`.
+**Add all to my plan** sends the whole plan in one request (`PUT /plan/suggested`): steps get `position`
+1..N, clubs none, and every other saved item loses its position, so an older suggested plan no longer sorts
+ahead. `orderPlan` (`lib/career.ts`) puts steps with a position first, in that order, then the rest by gap.

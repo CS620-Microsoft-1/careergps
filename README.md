@@ -10,15 +10,15 @@ and turns them into an action plan.
 
 | Area | Status |
 | --- | --- |
-| Sign-up / login with Supabase Auth (email confirmation), onboarding, profile | Working |
+| Sign-up / login / password reset with Supabase Auth (email confirmation), onboarding, profile | Working |
 | Résumé parsing: PDF/DOCX extraction, OCR fallback for scanned pages, classification by a Microsoft Foundry Agent, editable review, saved to the user's account | Working |
 | Job-market data: daily ingest of public Greenhouse, Ashby and Lever job postings; job-description field extraction by a Foundry Agent | Working |
 | Skill-gap analysis: résumé evidence scored against market demand, with a demand-weighted match score | Working (runs are local JSON on the backend host) |
 | Destinations: compare one résumé against several target roles | Working |
 | Resources: courses, student orgs, certifications and projects matched to each gap; mark UW courses as taken | Working (catalog in the database) |
-| Action plan: saved resources in order, biggest gap first | Working (plans are local JSON on the backend host) |
+| Action plan: saved resources in order, biggest gap first | Working (plans in the `plan_items` table) |
 | Ask CareerGPS Copilot | Planned |
-| `plan_items` and `skill_gap_runs` tables | Migrated, not yet used by the API |
+| `skill_gap_runs` tables | Migrated, not yet used by the API |
 
 The analysis runs as four agents in order: **Student Profile → Market Intelligence → Gap Analysis → Action**.
 
@@ -70,7 +70,7 @@ careergps/
 │   ├── decisions/         ADR-001 frontend, ADR-002 backend, ADR-003 market data sources, JPA storage schema
 │   ├── infrastructure/    domain setup
 │   ├── specs/             SPEC-001 sign-up and login
-│   ├── supabase/          email templates
+│   ├── supabase/          email templates (confirm sign-up, reset password)
 │   ├── testing/           Supabase database test plan, skill-gap test guides
 │   └── resume-classifier-agent-prompt.md   Foundry Agent instructions and JSON contract
 └── .github/workflows/     CI

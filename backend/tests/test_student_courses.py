@@ -2,8 +2,6 @@
 No database: the student_courses storage functions are replaced with an in-memory dict
 (tests/test_student_courses_postgres.py covers the real table)."""
 from datetime import UTC, datetime
-from pathlib import Path
-import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 import uuid
@@ -15,9 +13,9 @@ from app.core.security import SupabaseTokenVerifier
 from app.main import app
 from app.models import StudentCourse
 from app.services import student_courses
-from app.services.plans import LocalPlanStore, get_plan_store
 from app.services.student_courses import course_list_strings, match_courses
 from tests.support import SUPABASE_URL, FakeJwks, make_token, new_signing_key
+from tests.test_resources_and_plan import FakePlans
 from tests.test_me import FakeAccountService, onboarding_body
 
 
@@ -195,13 +193,12 @@ class TakenCoursesApiTests(unittest.TestCase):
         key = new_signing_key()
         verifier = SupabaseTokenVerifier(SUPABASE_URL, jwks_client=FakeJwks(key))
         self.accounts = FakeAccountService()
-        self.temp = tempfile.TemporaryDirectory()
         self.store = _TakenStore({"uw-cs-564", "uw-cs-400", "uw-cs-540"})
         self.session = MagicMock()
         app.dependency_overrides[deps.get_account_service] = lambda: self.accounts
         app.dependency_overrides[deps.get_token_verifier] = lambda: verifier
         app.dependency_overrides[deps.get_db] = lambda: self.session
-        app.dependency_overrides[get_plan_store] = lambda: LocalPlanStore(Path(self.temp.name))
+        FakePlans().install(self)
         for name in ("list_taken", "mark_taken", "unmark_taken"):
             patcher = patch.object(student_courses, name, getattr(self.store, name))
             patcher.start()
@@ -216,7 +213,6 @@ class TakenCoursesApiTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.client.close()
         app.dependency_overrides.clear()
-        self.temp.cleanup()
 
     def taken(self):
         response = self.client.get("/me/courses", headers=self.headers)

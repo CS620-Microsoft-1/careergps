@@ -1,8 +1,9 @@
 import logging
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from functools import lru_cache
 from secrets import compare_digest
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
@@ -17,6 +18,8 @@ from app.core.security import (
 )
 from app.db.session import SessionLocal
 from app.models import User
+from app.services import agent_calls
+from app.services.account_deletion import delete_account
 from app.services.accounts import AccountService
 from app.services.foundry_agent import FoundryResumeAgentService
 from app.services.resume_pipeline import ResumePipeline
@@ -25,6 +28,7 @@ from app.services.job_posting_analysis_pipeline import (
     JobPostingAnalysisPipeline,
     ReadOnlyJobPostingSource,
 )
+from app.services.job_analysis_results import DatabaseResults
 from app.services.local_job_analysis_store import LocalJobAnalysisStore
 
 logger = logging.getLogger(__name__)
@@ -69,7 +73,7 @@ def get_current_user(
     if credentials is None:
         raise unauthorized
     try:
-        return verifier.verify(credentials.credentials)
+        user = verifier.verify(credentials.credentials)
     except AuthUnavailableError:
         logger.exception("Could not fetch Supabase signing keys")
         raise HTTPException(
@@ -79,10 +83,18 @@ def get_current_user(
         # The reason is logged, never the token itself. Warning, so it shows in uvicorn's console.
         logger.warning("Rejected token: %s", error)
         raise unauthorized
+    agent_calls.set_user(user.id)
+    return user
 
 
 def get_account_service(db: Session = Depends(get_db)) -> AccountService:
     return AccountService(db)
+
+
+def get_account_deleter(db: Session = Depends(get_db)) -> Callable[[UUID], None]:
+    """Deletes one account with this request's session (DELETE /me). Tests replace it."""
+    settings = get_settings()
+    return lambda user_id: delete_account(db, user_id, settings)
 
 
 def get_current_db_user(
@@ -136,6 +148,8 @@ def get_job_analysis_pipeline() -> JobPostingAnalysisPipeline:
     agent = FoundryJobPostingAnalysisService(
         endpoint=settings.job_analysis_project_endpoint,
         timeout_seconds=settings.job_analysis_timeout_seconds,
+        agent_name=settings.job_analysis_agent_name,
+        agent_version=settings.job_analysis_agent_version,
     )
     directory = settings.job_analysis_local_dir
     if not directory.is_absolute():
@@ -150,4 +164,7 @@ def get_job_analysis_pipeline() -> JobPostingAnalysisPipeline:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="The local job analysis storage is unavailable.",
         ) from None
-    return JobPostingAnalysisPipeline(ReadOnlyJobPostingSource(SessionLocal), store, agent)
+    # The local store is this run's queue; validated results are saved to the database.
+    return JobPostingAnalysisPipeline(ReadOnlyJobPostingSource(SessionLocal), store, agent,
+                                      DatabaseResults(SessionLocal, agent_version=(
+                                          f"{settings.job_analysis_agent_name} {settings.job_analysis_agent_version}")))

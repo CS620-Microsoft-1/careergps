@@ -3,7 +3,8 @@
 Python 3.12+ · FastAPI · SQLAlchemy · Alembic · PostgreSQL (hosted on Supabase). See [ADR-002](../docs/decisions/ADR-002-CareerGPS-Backend.md).
 
 The whole team shares **one Supabase Postgres database** for application data.
-The current JD analysis queue and results are stored locally, as described below.
+JD analysis saves validated results to `job_postings_analyses` and its five lists; its working
+queue is a local SQLite file per run, as described below.
 
 ## Setup
 
@@ -32,6 +33,9 @@ pooler (port 6543): the session pooler (port 5432) allows only 15 connections fo
 running backend holds some of them even when idle. `CORS_ORIGINS` can stay
 as `http://localhost:3000`. Set `SUPABASE_URL` to `https://<project-ref>.supabase.co` (the project ref
 is the part after `postgres.` in `DATABASE_URL`); without it, endpoints that need login return 503.
+`SUPABASE_SERVICE_ROLE_KEY` (Supabase → Project Settings → API Keys: the secret key) is only needed
+to delete accounts; without it `DELETE /me` returns 503. It bypasses every security rule, so it stays
+in `backend/.env`: never in a `NEXT_PUBLIC_*` variable, a log or a commit. Ask Abanish for it privately.
 Then check:
 
 ```bash
@@ -247,12 +251,14 @@ app/
 ├── core/
 │   ├── config.py            # Settings read from .env (database, CORS, Supabase Auth, Foundry)
 │   ├── options.py           # career goal choices (target roles, experience levels); mirrors the frontend
+│   ├── request_context.py   # per-request holder for the user id on agent_calls rows
 │   └── security.py          # verifies Supabase Auth access tokens (JWTs)
 ├── api/
 │   ├── deps.py              # get_db, get_current_user (token), get_current_db_user (token + users row)
 │   └── routes/
+│       ├── action_plans.py  # POST /action-plans/suggestions (suggested action plan)
 │       ├── health.py        # GET /health, GET /health/db
-│       ├── me.py            # POST /me, GET /me, PATCH /me, GET /me/resume, POST /me/resumes
+│       ├── me.py            # POST /me, GET /me, PATCH /me, DELETE /me, GET /me/resume, POST /me/resumes
 │       ├── resumes.py       # POST /resumes/analyze, /analyze/stream (no persistence)
 │       └── student_courses.py  # /me/courses: courses the student has taken, résumé suggestions
 ├── db/
@@ -261,6 +267,8 @@ app/
 │   └── check_connection.py  # connectivity test
 ├── models/
 │   ├── __init__.py          # import every model here so Alembic can see it
+│   ├── agent_call.py        # agent_calls (latency, tokens and cost of each Agent call)
+│   ├── audit_log.py         # audit_log (one row per data write)
 │   ├── catalog.py           # certifications, school_courses, student_orgs, catalog_versions
 │   ├── job_posting.py       # job_postings + ingest_runs
 │   ├── resume.py            # resumes + experiences, educations, projects, achievements, skills
@@ -270,8 +278,13 @@ app/
 ├── schemas/
 │   ├── me.py                # /me requests and responses
 │   └── market.py            # NormalizedPosting, MarketProfile
+├── prompts/action_plan/     # action-plan-agent Instructions + response format (paste into Foundry)
 └── services/
     ├── accounts.py          # creates and updates users + their confirmed résumés
+    ├── action_plans/        # suggested action plan: candidates, Agent call, checks, rule fallback, cache
+    ├── agent_calls.py       # records every Foundry Agent call in agent_calls
+    ├── audit.py             # records every data write in audit_log
+    ├── model_prices.py      # token prices for the cost estimate
     ├── catalog_store.py     # reads certifications, courses and clubs (cached; falls back to data/)
     ├── catalog_writes.py    # writes them: seed script and catalog refresh
     ├── course_listing.py    # hides school courses not taught in the last four semesters
@@ -310,6 +323,7 @@ uvicorn app.main:app --reload --port 8010   # if port 8000 is already in use
 | `POST /me` | Finish onboarding: creates the `users` row, the first confirmed résumé and the destination for `target_role`. **403** until the email is confirmed, **409** if it exists |
 | `GET /me` | `{user}` for the logged-in account; `null` until onboarding is finished. Syncs `primary_email` with the token |
 | `PATCH /me` | Change the name (`first_name`, `last_name`), `university` or goal (`target_role`, `experience_level`, `graduation_year`, `preferred_location`). **403** until onboarding is finished |
+| `DELETE /me` | Permanently delete the account (hard delete, no grace period); **204**. Works before onboarding is finished too. See [Deleting an account](#deleting-an-account). **503** without `SUPABASE_SERVICE_ROLE_KEY`, **502** if Supabase refuses or can't be reached (nothing was deleted; retry) |
 | `GET /me/resume` | The résumé a destination uses (`original_filename`, `file_type`, `classification`): `?job_family=`, or the target role's by default. **404** if none |
 | `POST /me/resumes` | Save a confirmed résumé; the destination for `job_family` uses it from now on (added if new). Fills empty contact fields on `users`. Earlier versions are kept |
 | `GET /me/resumes` | Every version, newest first; `destinations` lists the roles that use each one |
@@ -346,6 +360,28 @@ Supabase Auth settings (dashboard, not migrations; record any change here):
 - `Depends(get_current_db_user)`: also requires the `users` row; **403** until onboarding is finished.
   Use this for everything else.
 - Never log tokens.
+
+### Deleting an account
+
+`DELETE /me` (`services/account_deletion.py`) runs in this order, so a failure leaves something the
+student can retry:
+
+1. Read the account's skill-gap run ids (the next step removes those rows).
+2. Delete the Supabase Auth user through the Admin API with `SUPABASE_SERVICE_ROLE_KEY`. If this fails,
+   nothing has changed (**502**). A 404 counts as done: the user is already gone.
+3. The database cascades from `auth.users`: `users`, résumés and their child rows, destinations,
+   taken courses, plan items, skill-gap runs and results, and `audit_log` rows. `agent_calls` rows stay
+   with `user_id` set to null (they only count latency and cost).
+4. Cancel the account's queued or running skill-gap runs in this process. Each one stops at its next
+   checkpoint and writes nothing more.
+5. Remove its files in `local_results/` (`services/local_user_data.py`): a plan file left from before
+   `plan_items`, run folders, cached Agent responses, and project picks, certifications and action plans per run.
+
+Steps 4 and 5 only log a warning if they fail: the account is already gone, and the files are caches.
+
+Known limit: an Agent call already in flight when the account is deleted (for example project picks
+on Resources, which take tens of seconds) still finishes and can save one cache file in
+`local_results/` afterwards. It holds no account id and nothing reads it again.
 
 New endpoints go in their own router under `app/api/routes/` and are registered in `app/main.py`.
 Use `db: Session = Depends(get_db)` for database access; keep business logic out of the route
@@ -428,7 +464,9 @@ python -m scripts.sync_github_projects --source cool_coders --dry-run
 Skills are assigned by keyword rules in `app/services/github_projects.py`, and a project is
 only offered for a role when its own name or description names a skill specific to that role.
 The agent sees at most 25 candidates per request, the ones that cover the most
-high-priority gaps.
+high-priority gaps. For skill-gap analysis recommendations, it receives project IDs,
+mapped CareerGPS skill IDs, and estimated hours. The Resources page uses the catalog
+for project titles, descriptions, and links.
 
 **Re-syncing.** The app only reads the committed snapshot; GitHub is contacted only when
 someone runs the script. Re-sync on a branch and open a PR, so the change to
@@ -686,9 +724,10 @@ The JD implementation follows the résumé feature's route/schema/Agent/pipeline
 | `app/schemas/job_posting_analysis.py` | Request/response models and strict JSON/schema validation |
 | `app/schemas/job_posting_analysis_v13.json` | Active 28-field version 13 output contract; the v10 schema remains as a historical reference |
 | `app/services/job_posting_analysis_agent.py` | Fixed Agent invocation and local evidence/compensation checks |
-| `app/services/job_posting_analysis_pipeline.py` | Read-only JP source, orchestration and disabled future-save boundary |
+| `app/services/job_posting_analysis_pipeline.py` | Read-only JP source, orchestration and the results destination hook |
+| `app/services/job_analysis_results.py` | Saving results to the database, failure/duplicate exclusions, and choosing the weekly batch |
 | `app/services/local_job_analysis_store.py` | Local queue/results, heartbeats and interruption recovery |
-| `scripts/job_posting_analysis_worker.py` | Batch processing and queue-only submission |
+| `scripts/job_posting_analysis_worker.py` | Batch processing, queue-only submission, and the weekly `--sample` run |
 
 HTTP requests and the worker share the same pipeline and validation. The six JD test
 modules cover Agent/validation, pipeline/source, store/recovery, HTTP, worker/CLI and storage schema.
@@ -701,14 +740,15 @@ instructions, model, reasoning or response format.
 
 Source reads use short PostgreSQL transactions with `SET TRANSACTION READ ONLY` and a
 connection-scoped SELECT guard. Sessions close before Agent calls. This restriction applies
-to JD analysis; the existing scraper still has its own source-data writes. JD analysis does
-not query or write `job_postings_analyses`, `ingest_runs` or another cloud result/state table.
+to JD analysis; the existing scraper still has its own source-data writes. Results are written
+through a separate session (`DatabaseResults`), never through the source connection.
 
 Configure these independent JD settings using the placeholders in `.env.example`:
 
 | Setting | Purpose |
 |---|---|
-| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Existing Foundry project hosting version 13 |
+| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Foundry project hosting the job analysis Agent |
+| `JOB_ANALYSIS_AGENT_NAME` / `JOB_ANALYSIS_AGENT_VERSION` | Saved Agent to call, default `job-analysis-agent` / `13`; the output contract is v13 either way |
 | `JOB_ANALYSIS_TIMEOUT_SECONDS` | Agent request timeout, default 600 |
 | `JOB_ANALYSIS_ADMIN_TOKEN` | Private server-only HTTP management token; blank disables submission |
 | `JOB_ANALYSIS_LOCAL_DIR` | Base directory; relative paths resolve from `backend/`, and the pipeline always adds `/v13` |
@@ -741,13 +781,31 @@ The queue survives restarts and permits one current attempt per posting. Failed 
 retain the previous successful result. JSON writes use a temporary file and replacement;
 SQLite remains the committed source of truth during interruption recovery.
 
-`app/services/job_posting_analysis_pipeline.py` reserves the internal function
-`save_analysis_to_supabase(job_posting_id=..., structured_data=...)` for the future
-`job_postings_analyses` destination. It always raises `SupabaseAnalysisPersistenceNotEnabled`;
-the function neither opens connections nor reads configuration and is not called by the current
-pipeline or HTTP API.
-It is not a Supabase REST endpoint. Once the database owner prepares the table, this boundary
-can be implemented using the backend's existing SQLAlchemy connection pattern.
+### Database results and the weekly run
+
+A validated result is saved to `job_postings_analyses` and its five lists in one transaction
+(`app/services/job_analysis_results.py`), before the local queue marks it done; a re-analysis
+replaces the posting's rows. If that save fails, the posting stays queued. An answer that fails
+validation is recorded in `job_analysis_exclusions` (reason `failed`) and is not sent again until
+the posting's `content_hash` changes.
+
+The weekly GitHub Actions workflow (`.github/workflows/ingest-postings.yml`) runs the ingest and
+then `python -m scripts.job_posting_analysis_worker --sample`, which:
+
+1. Reads focus-title postings first seen in the last 90 days (`--window-days`).
+2. Skips postings already analyzed at their current text, and failures whose text is unchanged.
+   Postings analyzed at an older text are re-analyzed first.
+3. Records postings with the same lowercased title and description as one already analyzed (or
+   chosen) as `duplicate` instead of analyzing them.
+4. Gives each role a budget of 50 analyses per run (`--per-role`): changed postings first, then new
+   ones one company at a time, newest first. Agent cost is at most 150 calls a week however large
+   the ingest grows, and every run adds the newest postings; demand statistics should use the
+   most recent analyses per role (about 400 per role keeps a percentage within ±5 points).
+5. Analyzes the chosen postings `--concurrency` at a time (default 6), at most `--max-jobs` per run,
+   and records one `job_analysis.ran` audit row with the counts.
+
+The workflow signs in to Azure as `id-careergps-api` (the identity with Foundry User), and needs
+`JOB_ANALYSIS_PROJECT_ENDPOINT` in the `BACKEND_ENV` secret.
 
 The repository now includes schema-only PostgreSQL models and migration `7d2c91a4e8b6`
 (after the résumé migration `02a858fed0df`): one `job_postings_analyses` parent and five
@@ -928,8 +986,8 @@ The unrelated existing résumé tests are unchanged.
   Those tests use synthetic data; checking a real Supabase record is a separate read-only
   comparison. Never run `test_accounts_postgres` against Supabase: it requires a disposable DB.
 - The `users.id → auth.users` foreign key exists only in the migration; `migrations/env.py` stops
-  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model
-  (`plan_items` exists only in migrations): write table drops by hand.
+  autogenerate from proposing to drop it. It also never proposes dropping a table that has no model:
+  write table drops by hand.
 - `POST /me` reads `auth.users` (`email_confirmed_at` and `created_at`, the terms consent time)
   directly. That works with the `postgres` role used now; a limited database role for the backend
   will need `SELECT` on `auth.users`, or those two columns.
@@ -1091,6 +1149,161 @@ scores don't change.
   - Not found: shortened names ("Databases", "Data Structures"). A sentence under an education
     entry that uses a course name ("built a machine learning model") is found by mistake; the
     student answers "Not now".
+
+## Action plan Agent
+
+`POST /action-plans/suggestions` builds one suggested action plan for the latest completed Skill Gap run
+of a direction. The `/plan` page shows it on request; nothing is saved until the student adds it.
+
+**What goes in.** The run's top gaps, by name and in priority order (no scores or grades), and
+*candidates*: the specialists' own shortlists, never the whole catalog.
+
+| Type | Shortlist | Cap |
+| --- | --- | --- |
+| project | the project Agent's shortlist (`resources_agent._candidates`), its picks first | 20 |
+| certification | the role's certification catalog (`certifications.catalog.for_family`), the skill-match picks (`certifications.ranking.rank`) first | 12 |
+| school course, online course, student org | the Resources list (`resources.resources_for`) | 8 each |
+
+Project Agent picks come from its per-run cache (`local_results/project_recommendations/`); without
+one, the free rule ranking stands in. No specialist Agent is called. The top gaps follow the Gaps page
+(`certifications.ranking.top_gaps`: a positive gap and evidence below 0.7). Taken school courses and plan items marked done are removed; saved-but-not-done items stay.
+When the project Agent's shortlist gets shorter, revisit `PROJECT_CAP` in `services/action_plans/candidates.py`.
+
+**What comes out.** One `balanced` plan: an ordered main path (`steps`, the first is "now") and
+`alongside` (clubs). Composition: 2–3 projects, 1–2 classes, 1–2 online courses, 1–2 certifications and
+1–2 clubs, each only when a candidate exists and never padded. Order: learn, then prove, then certify.
+Each item has a mentor-voice `reason`, or `""` when there is none (rule plan, filled-in step); the card
+then shows only the skills it closes. `covered_skill_ids`, `project_hours` and `uncovered_skill_ids`
+are computed in Python, never by the Agent.
+
+**Saving it.** "Add all" calls `PUT /plan/suggested` (`job_family`, `steps`, `alongside`) once: in one
+transaction, every saved item of the role loses its `plan_items.position` (migration `87997d3ab0f7`), new
+ids are saved, and `steps` get positions 1..N. Done items stay done. Any id not in the student's resources → 404 and nothing is saved.
+`PUT /plan/items/{id}` (one card) never sets a position, so a single step slots in by gap.
+
+**Flow** (`services/action_plans/`):
+
+```text
+gaps → candidates.py (shortlists) → agent.py (action-plan-agent) → validation.py → planner.py (cards, totals, cache)
+                                                └─ error, bad answer or not configured → rules.py (free rule plan)
+```
+
+- `validation.py` keeps only candidate ids and skills each candidate really closes, puts clubs in
+  `alongside`, drops items over a type's maximum and fills a missed minimum with the best-ranked unused
+  candidate (with an empty `reason`). A filler goes before the first step that
+  should come after it (biggest gap, then learn → prove → certify); the Agent's own steps keep their order.
+- Only Agent plans are cached, at `local_results/action_plans/{run_id}/{key}.json`. The key hashes the
+  Agent input, `Instructions.md`, `response-format.json` and the Agent version, so a taken course, new
+  specialist picks, a prompt edit or a new version gets a fresh plan. Rule plans are never cached. The cache
+  is best-effort: if it can't be read or written, the student still gets the plan (the Agent is just
+  asked again next time).
+  One lock per run: two requests at once make one Agent call.
+- Errors: 404 no run for the direction, 409 run running or failed, 503 storage unavailable. An Agent
+  failure is not an error: the answer is the rule plan with `"source": "rules"`.
+- `POST /action-plans/suggestions/stream` returns the same plan as NDJSON for the live view: one
+  `{"type": "stage"}` line per build stage (`gaps` with the gap names, `candidates` with counts per type
+  and up to 12 catalog titles, then `cached`, or `agent` → `checking`, or `rules`), then a `result` line
+  (`{"suggestions": …}`) or an `error` line (`{"status", "detail"}`). Run and storage problems are still
+  plain 404/409/503 before streaming starts. The stages come from `planner.suggest(..., on_event=...)`.
+
+**Configuration** (`backend/.env`, see `.env.example`): `ACTION_PLAN_FOUNDRY_PROJECT_ENDPOINT`,
+`ACTION_PLAN_FOUNDRY_AGENT_NAME` (default `action-plan-agent`) and `ACTION_PLAN_FOUNDRY_AGENT_VERSION`
+(`latest`, or a number to pin one). Without an endpoint, every request gets the rule plan.
+
+**Changing the prompt.**
+
+1. Edit `app/prompts/action_plan/Instructions.md` (and `response-format.json` if the shape changes;
+   `tests/test_action_plan_schemas.py` keeps it in sync with `app/schemas/action_plans.py`).
+2. In the Foundry portal, paste both into `action-plan-agent` (model gpt-6-luna, reasoning medium,
+   no tools, response format JSON schema) and save.
+3. Run the live check with fake data (needs `az login`; not part of CI):
+   ```bash
+   python -m tests.manual_action_plan_smoke   # input: docs/contracts/action-plan-input.example.json
+   ```
+   It prints the plan, counts per type, what the checks dropped or filled, and text-rule warnings.
+   Fills or warnings mean the prompt needs work.
+
+## Agent call metrics
+
+Every Foundry Agent request (`responses.create`) writes one row to `agent_calls` (migration
+`9ea89c504d80`): the Agent name and version, the model, the student (`user_id`), the Skill Gap run
+(`run_id`), `status`, `error_type`, `latency_ms`, the four token counts and `cost_usd`. Prompts and
+answers are never stored; an error keeps only its class name.
+
+- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent, the
+  three Skill Gap groups (through `skill_gaps/transport.create_response`) and the action plan Agent
+  (with the Skill Gap run it plans from as `run_id`). A new call site must
+  wrap its request: `agent_calls.call(name, version, client.responses.create, **kwargs)`.
+  `tests/test_agent_calls.py` fails if any `responses.create(` in `app/` is called directly.
+- **Latency** is `responses.create` alone, not creating or deleting the conversation.
+- **Cost** is an estimate from `app/services/model_prices.py` (USD per 1M tokens, Azure Global
+  Standard list prices, checked 2026-11-25). A model with no listed price gets tokens but no cost,
+  and a warning in the log. Cache writes and the long-context tier are not counted.
+- **Who:** `RequestContextMiddleware` starts a holder per request and `get_current_user` fills in the
+  user. Work moved to another thread must use `agent_calls.in_context(fn)` as its target, or its
+  calls have no user. Job posting analysis runs without a signed-in user, so `user_id` is empty.
+- **Account deletion:** `user_id` references `auth.users` with `ON DELETE SET NULL`, so `DELETE /me`
+  (which removes the Supabase Auth user) unlinks that student's rows but keeps them in the latency and
+  cost totals. The rows hold no prompts or answers.
+- **Never in the way:** the row is written in its own short session after the call. If that write
+  fails, the call's result or error is returned unchanged and a warning is logged. The engine's
+  5-second `connect_timeout` (`app/db/session.py`) keeps an unreachable database from holding the
+  response for long.
+
+```sql
+-- Calls, p50/p95 latency and cost per Agent over the last 7 days
+SELECT agent, count(*) AS calls,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms) AS p50_ms,
+       percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_ms,
+       sum(cost_usd) AS cost_usd,
+       count(*) FILTER (WHERE status <> 'completed') AS not_completed
+FROM agent_calls
+WHERE created_at > now() - interval '7 days'
+GROUP BY agent ORDER BY cost_usd DESC NULLS LAST;
+```
+
+## Audit log
+
+`audit_log` (migration `3cbf0057f8a3`) has one row per data write: `action`, `target_type` /
+`target_id`, the student whose data changed (`user_id`), `source` (`api` for a signed-in request or
+work it started, `script` for a command an operator runs) and `details`. `details` holds ids,
+statuses, counts and changed field names, **never résumé content or field values**.
+
+- **Same transaction:** a database write adds its row with `audit.record(session, ...)` before it
+  commits, so the change and its record commit or roll back together.
+- **Plan files:** the plan is local JSON, not a table, so `audit.record_detached(...)` writes its
+  row in a separate transaction after the file is saved; a failure there is logged, not raised. The
+  engine's 5-second `connect_timeout` keeps an unreachable database from holding Save, Done or Remove.
+- **Account deletion:** `user_id` references `auth.users` with `ON DELETE CASCADE`, so `DELETE /me`
+  removes the student's records too. This is on purpose: the rows say what the student did and when,
+  and deleting an account means deleting that history. (`agent_calls` uses `SET NULL` instead: its
+  rows only count latency and cost.) Shared data (catalog, ingest) has no user.
+- **`audit_events` view:** `audit_log` and `agent_calls` as one timeline (`occurred_at`, `user_id`,
+  `kind` = `data_write` / `agent_call`, `source`, `action`, `target_type`, `target_id`, `status`,
+  `details`).
+
+What is recorded:
+
+| Action | Written by |
+| --- | --- |
+| `account.created`, `account.updated` (field names), `account.email_synced` | `AccountService` |
+| `resume.added`, `destination.resume_selected` | `AccountService.add_resume` / `use_resume` |
+| `course.marked_taken` (only when new), `course.unmarked_taken` | `student_courses` |
+| `plan.item_saved`, `plan.item_removed` (only when a row was removed) | `services/plans.py` |
+| `skill_gap.run_created`, `skill_gap.run_completed` | `DbRunStore` |
+| `catalog.seeded` (counts per table) | `scripts/seed_catalog.py` |
+| `resume.children_rebuilt` (row counts) | `scripts/backfill_resume_children.py` |
+| `postings.ingested` (one summary per run; `ingest_runs` has each board) | `services/postings/ingest.py` |
+
+A new write method must call `audit.record` and be added to `RECORDING` in `tests/test_audit.py`,
+or be listed in `NOT_RECORDING` with the reason. That test fails for any unlisted method that
+commits.
+
+```sql
+-- One student's timeline, newest first
+SELECT occurred_at, kind, source, action, target_type, target_id, status, details
+FROM audit_events WHERE user_id = '<user id>' ORDER BY occurred_at DESC LIMIT 50;
+```
 
 ## Changing the schema
 

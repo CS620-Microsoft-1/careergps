@@ -1,8 +1,12 @@
-"""Read JP data without remote writes; validate and save analysis results locally."""
+"""Read JP data read-only, validate Agent results, and save them locally and (optionally) to the database.
+
+The source connection only ever SELECTs. Results go through a separate AnalysisResults
+destination (app/services/job_analysis_results.py) with its own sessions."""
 
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -33,17 +37,26 @@ from app.services.local_job_analysis_store import (
 )
 
 
-# This is a conservative pre-Agent spending guard, not job_family classification.
-# Qualifiers before/after the phrase are allowed; synonyms are not inferred.
-_FOCUS_TITLE = re.compile(
-    r"\b(?:software[\s\-\u2010-\u2015]+engineer|"
-    r"data[\s\-\u2010-\u2015]+analyst|ai[\s\-\u2010-\u2015]+engineer)\b",
-    re.IGNORECASE,
-)
+# This is a conservative pre-Agent spending guard, not job_family classification
+# (the Agent decides that). Qualifiers before/after the phrase are allowed; synonyms
+# are not inferred. Checked in this order, so "AI Engineer" never counts as software.
+_SEP = r"[\s\-\u2010-\u2015]+"
+_FOCUS_TITLES = {
+    "ai_engineer": re.compile(rf"\bai{_SEP}engineer\b", re.IGNORECASE),
+    "data_analyst": re.compile(rf"\bdata{_SEP}analyst\b", re.IGNORECASE),
+    "software_engineer": re.compile(rf"\bsoftware{_SEP}engineer\b", re.IGNORECASE),
+}
+
+
+def focus_family(title: Any) -> str | None:
+    """The role a title is sampled under, or None when it is out of scope."""
+    if not isinstance(title, str):
+        return None
+    return next((family for family, pattern in _FOCUS_TITLES.items() if pattern.search(title)), None)
 
 
 def is_focus_job_title(title: Any) -> bool:
-    return isinstance(title, str) and _FOCUS_TITLE.search(title) is not None
+    return focus_family(title) is not None
 
 
 class JobPostingNotFoundError(LookupError):
@@ -166,23 +179,7 @@ class ReadOnlyJobPostingSource:
             previous = ids[-1]
 
 
-# Reserved future save boundary; no active pipeline path calls this function.
-class SupabaseAnalysisPersistenceNotEnabled(NotImplementedError):
-    """The future remote result destination has not been implemented."""
-
-
-def save_analysis_to_supabase(
-    *, job_posting_id: str, structured_data: dict[str, Any]
-) -> None:
-    """Refuse remote persistence without inspecting or changing the 28 fields.
-
-    This is intentionally disconnected from the active pipeline and dependency
-    factory. It must not silently report success or fall back to remote writes.
-    """
-    raise SupabaseAnalysisPersistenceNotEnabled(
-        "Supabase analysis persistence is not enabled; keep results in local storage."
-    )
-
+logger = logging.getLogger(__name__)
 
 JobPostingAnalysisStateError = LocalAnalysisStateError
 
@@ -191,16 +188,26 @@ class PostingAnalysisAgent(Protocol):
     def analyze(self, posting: dict[str, Any]) -> dict[str, Any]: ...
 
 
+class AnalysisResults(Protocol):
+    """Where validated results and failures are kept beyond the local queue."""
+
+    def save(self, posting: dict[str, Any], data: dict[str, Any]) -> None: ...
+
+    def record_failure(self, posting: dict[str, Any], message: str) -> None: ...
+
+
 class JobPostingAnalysisPipeline:
     def __init__(
         self,
         source: ReadOnlyJobPostingSource,
         store: LocalJobAnalysisStore,
         agent: PostingAnalysisAgent,
+        results: AnalysisResults | None = None,
     ) -> None:
         self.source = source
         self.store = store
         self.agent = agent
+        self.results = results
         self._skipped_focus_ids: set[str] = set()
 
     def get_posting(self, job_posting_id: UUID | str) -> dict[str, Any]:
@@ -359,8 +366,21 @@ class JobPostingAnalysisPipeline:
             else:
                 message = "The job analysis attempt failed."
             ensure_owned()
+            if self.results is not None:
+                try:
+                    # Not retried next run while its text is unchanged; a missing record only costs a retry.
+                    self.results.record_failure(posting, message)
+                except SQLAlchemyError:
+                    logger.warning("Could not record a failed job analysis")
             return self.store.finish(job_id, attempt, error_message=message)
 
         # An expired or lost attempt cannot export, even if its Agent returns late.
         ensure_owned()
+        if self.results is not None:
+            try:
+                self.results.save(posting, validated)
+            except SQLAlchemyError:
+                # Keep it queued: the validated result is not lost to a failed finish.
+                self.store.release(job_id, attempt)
+                raise
         return self.store.finish(job_id, attempt, data=validated)

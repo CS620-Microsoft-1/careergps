@@ -8,6 +8,7 @@ import json
 import time
 
 from app.core.config import BACKEND_ROOT
+from app.services import agent_calls
 from .assets import ASSET_ROOT
 from .schema import SCHEMA_NAME
 
@@ -99,7 +100,9 @@ def create_response(client, payload, on_request=lambda: None, timings=None, *, a
         on_request()
         started = time.perf_counter()
         try:
-            return client.responses.create(
+            return agent_calls.call(
+                (agent_reference or {}).get("name") or "skill-gap-agent", (agent_reference or {}).get("version"),
+                client.responses.create,
                 conversation=conversation.id,
                 input=[{"role": "user", "content": content}],
                 max_output_tokens=40000,
@@ -127,7 +130,7 @@ def invoke(payload, save, on_request=lambda: None, timings=None):
     if not settings.skill_gap_foundry_project_endpoint or not settings.skill_gap_foundry_agent_name:
         raise SkillGapConfigurationError("agent_not_configured",
             "The local Skill Gap Agent connection is not configured. Set its project endpoint and Agent name, then retry.")
-    with DefaultAzureCredential(exclude_managed_identity_credential=True) as credential:
+    with DefaultAzureCredential() as credential:
         with AIProjectClient(endpoint=settings.skill_gap_foundry_project_endpoint,
                              credential=credential, allow_preview=True) as project:
             version = next(iter(project.agents.list_versions(

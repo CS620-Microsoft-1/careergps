@@ -11,10 +11,11 @@ Both stores take the same calls: `create` (a new queued run), `save_state` (prog
 
 Branch inputs, raw responses and the branch cache stay in the local run folders for every store.
 """
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 import re
+import shutil
 from typing import Any
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.skill_gap import SkillGapResult, SkillGapRunBranch, SkillGapRunRecord
+from app.services import audit
 from .persistence import branch_row, completion_fields, queued_run_row, result_rows, run_uuid
 from .schema import SCHEMA_NAME
 from .scoring import POLICY_VERSION
@@ -37,6 +39,20 @@ def run_folder(directory: Path, identifier: str) -> Path:
     if not RUN_ID.fullmatch(identifier):
         raise KeyError(identifier)
     return directory / identifier
+
+
+def delete_run_folders(directory: Path, run_ids: Iterable[str]) -> int:
+    """Remove each run's artifact folder (account deletion). Returns how many were removed.
+
+    Every id is checked before any path is built, so a bad value removes nothing.
+    """
+    folders = [run_folder(directory, identifier) for identifier in run_ids]
+    removed = 0
+    for folder in folders:
+        if folder.is_dir():
+            shutil.rmtree(folder)
+            removed += 1
+    return removed
 
 
 class ActiveRunExists(RuntimeError):
@@ -137,6 +153,9 @@ class DbRunStore:
             with self.session_factory() as session, session.begin():
                 row["reuse_from_run_id"] = self._existing(session, row["reuse_from_run_id"])
                 session.add(SkillGapRunRecord(**row))
+                audit.record(session, "skill_gap.run_created", user_id=state["user_id"],
+                             target=("skill_gap_run", run_uuid(state["id"])),
+                             details={"job_family": state["job_family"], "resume_id": state["resume_id"]})
         except IntegrityError as error:
             if "uq_skill_gap_runs_one_active" in str(error.orig):
                 raise ActiveRunExists("This résumé already has an analysis in progress.") from None
@@ -184,6 +203,8 @@ class DbRunStore:
                 self._upsert_branch(session, row)
             session.execute(delete(SkillGapResult).where(SkillGapResult.run_id == run_id))
             session.add_all(SkillGapResult(**row) for row in results)
+            audit.record(session, "skill_gap.run_completed", user_id=user_id, target=("skill_gap_run", run_id),
+                         details={"job_family": state["job_family"], "skills": len(results)})
 
     # -- reads ------------------------------------------------------------------------------------
 
