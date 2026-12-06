@@ -1,17 +1,21 @@
-"""The two authenticated read operations exposed to the single Copilot Agent."""
+"""Read-only personal and catalog tools exposed to the single Copilot Agent."""
 from copy import deepcopy
+from hashlib import sha256
 import json
 from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import ValidationError
 
-from app.schemas.copilot import CopilotSource, ReportReadArguments, ResumeReadArguments
+from app.schemas.copilot import CatalogReadArguments, CopilotSource, ReportReadArguments, ResumeReadArguments
 from app.schemas.skill_gap_web import JobFamily
+from app.services.copilot.certifications import lookup_certification
+from app.services.copilot.online_courses import lookup_online_course
 from app.services.copilot.readonly import ReadOnlyResumeSource
 from app.services.copilot.reports import ReadOnlyReportSource
 
 MAX_TOOL_CHARACTERS = 80_000
+PUBLIC_CATALOG_TOOLS = {"get_certification", "get_online_course"}
 
 
 class ToolContractError(ValueError):
@@ -26,9 +30,19 @@ def tool_definitions(export_schema) -> list[dict]:
          "parameters": export_schema(ResumeReadArguments)},
         {"type": "function", "name": "get_skill_gap_report", "strict": True,
          "description": "Read the selected existing report for the caller's direction and confirmed resume "
-                        "when an answer needs its saved scores, evidence or priorities. For directions on "
-                        "finding or exporting a report, use the product guide directly.",
+                        "for its overall match.score, skill scores, evidence and priorities. Read it to "
+                        "explain a specific displayed match. Use the product guide directly for general "
+                        "questions about the formula or how to find or export a report.",
          "parameters": export_schema(ReportReadArguments)},
+        {"type": "function", "name": "get_certification", "strict": True,
+         "description": "Look up a certification by its name or catalog ID in the active CareerGPS catalog. "
+                        "A target role is optional. Answer directly with the returned catalog fields "
+                        "and cite its source ID only after a successful lookup.",
+         "parameters": export_schema(CatalogReadArguments)},
+        {"type": "function", "name": "get_online_course", "strict": True,
+         "description": "Look up a named online course in CareerGPS by its title or its provider and title. "
+                        "Use for questions about the course itself, even before the user selects a role.",
+         "parameters": export_schema(CatalogReadArguments)},
     ]
 
 
@@ -52,8 +66,10 @@ def _excerpt(value) -> str:
 
 def _report_excerpt(data: dict) -> str:
     report = data["report"]
+    match = data.get("match")
     lines = [f"Saved report: {data['run_id']}", f"Completed: {data['completed_at']}",
              f"Career direction: {data['job_family']}",
+             f"Overall match score (0–1): {match['score'] if match is not None else 'unavailable'}",
              f"Policy: {report.get('policy_version', 'not recorded')}",
              str(data.get("freshness", "Saved report; current algorithm not revalidated.")),
              "Saved values: skill | evidence strength | gap | priority | calculation state"]
@@ -99,7 +115,9 @@ class ReadOnlyTools:
                 raise ValueError("Invalid argument size")
             arguments = json.loads(raw_arguments, object_pairs_hook=_object, parse_constant=_constant)
             model = {"get_confirmed_resume": ResumeReadArguments,
-                     "get_skill_gap_report": ReportReadArguments}.get(name)
+                     "get_skill_gap_report": ReportReadArguments,
+                     "get_certification": CatalogReadArguments,
+                     "get_online_course": CatalogReadArguments}.get(name)
             if model is None:
                 raise ValueError("Unregistered tool")
             parsed = model.model_validate(arguments)
@@ -126,13 +144,27 @@ class ReadOnlyTools:
                     "Saved résumé · " + section.replace("_", " "),
                     {"confirmed_at": snapshot.confirmed_at, "content": value})
                     for section, value in sections.items()]
-            else:
+            elif name == "get_skill_gap_report":
                 data = self.reports.get_report(self._resume(), report_id=self.report_id)
                 # One report is one document, even if it describes many skills. Together with
                 # the five possible resume sections, the entire turn offers at most six IDs.
                 # The complete saved report still reaches the model unchanged in data.
                 sources = [self._source(f"report:{data['run_id']}:summary", "Saved skill-gap report",
                                        _report_excerpt(data))]
+            else:
+                if name == "get_online_course":
+                    data = lookup_online_course(parsed.query)
+                    kind, title_key = "online course", "title"
+                else:
+                    data = lookup_certification(parsed.query)
+                    kind, title_key = "certification", "name"
+                if data is None:
+                    raise HTTPException(404, f"No matching {kind} was found in the CareerGPS catalog.")
+                prefix = kind.replace(" ", "_")
+                identifier = f"{prefix}:{data['id']}"
+                if len(identifier) > 200:
+                    identifier = f"{prefix}-sha256:" + sha256(data["id"].encode()).hexdigest()
+                sources = [self._source(identifier, f"CareerGPS {kind} catalog · {data[title_key]}", data)]
             # The data is already present once; only send ID mappings to the model.
             # The backend keeps the excerpts for the final user-visible citations.
             result = {"status": "ok", "data": data,
@@ -144,7 +176,8 @@ class ReadOnlyTools:
             for source in sources:
                 self.sources[source["id"]] = CopilotSource.model_validate(source)
         except HTTPException as error:
-            result = {"status": "unavailable", "status_code": error.status_code,
+            status = "not_found" if name in PUBLIC_CATALOG_TOOLS and error.status_code == 404 else "unavailable"
+            result = {"status": status, "status_code": error.status_code,
                       "message": error.detail if isinstance(error.detail, str) else "The saved data is unavailable."}
         self._cache[key] = deepcopy(result)
         return result

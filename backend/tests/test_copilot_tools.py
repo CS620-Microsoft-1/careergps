@@ -135,8 +135,8 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 enabled = set(payload["capabilities"]["enabled"])
                 unavailable = set(payload["capabilities"]["unavailable"])
                 self.assertTrue({"product_help", "career_guidance", "learning_guidance",
-                                 "advice_from_saved_data"} <= enabled)
-                self.assertTrue({"resource_catalog_read", "saved_plan_read", "writes",
+                                 "advice_from_saved_data", "certification_lookup", "online_course_lookup"} <= enabled)
+                self.assertTrue({"other_resource_catalog_read", "saved_plan_read", "writes",
                                  "other_agents", "new_analysis"} <= unavailable)
                 self.assertNotIn("recommendations", unavailable)
                 self.assertEqual(reply.text, answer)
@@ -152,12 +152,14 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.assertEqual(reply.sources, [])
         self.client.responses.create.assert_called_once()
         call = self.client.responses.create.call_args.kwargs
-        self.assertEqual(call["tool_choice"], "none")
+        self.assertEqual(call["tool_choice"], "auto")
         self.assertEqual([(item.get("type"), item.get("role")) for item in call["input"]],
                          [("message", "developer"), ("message", "user")])
         payload = json.loads(call["input"][-1]["content"])
         self.assertIsNone(payload["job_family"])
         self.assertIn("learning_guidance", payload["capabilities"]["enabled"])
+        self.assertIn("certification_lookup", payload["capabilities"]["enabled"])
+        self.assertIn("online_course_lookup", payload["capabilities"]["enabled"])
         self.assertIn("confirmed_resume_read", payload["capabilities"]["unavailable"])
         self.assertIn("saved_skill_gap_report_read", payload["capabilities"]["unavailable"])
         for attempt in (response(function()), response(function("get_skill_gap_report")),
@@ -166,6 +168,78 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.run_chat(attempt, chat_request=current)
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
+
+    def test_named_certification_is_cited_without_reading_personal_data(self):
+        name = "IEEE CS Certified Software Professional, Level 1"
+        record = {"id": "ieee-cs-software-professional-level-1", "name": name, "provider": "IEEE Computer Society",
+                  "level": "beginner", "cost_usd": 395, "cost_note": "Exam fee", "last_verified": "2026-10-26",
+                  "skills": {"ai_engineer": ["software_engineering"]}, "url": "https://example.invalid/credential"}
+        source_id = f"certification:{record['id']}"
+        for role in (None, FAMILY):
+            with self.subTest(role=role), patch("app.services.copilot.read_tools.lookup_certification",
+                                              return_value=record) as lookup:
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                reply = self.run_chat(response(function("get_certification", {"query": name})),
+                    response(answer={"text": "The catalog lists an exam fee of USD 395.", "source_ids": [source_id]}),
+                    chat_request=request(question=f"tell me about {name}", jobFamily=role))
+                lookup.assert_called_once_with(name)
+                tool_output = next(item["output"] for item in self.client.responses.create.call_args.kwargs["input"]
+                                   if item["type"] == "function_call_output")
+                result = json.loads(tool_output)
+                self.assertEqual(result["data"], record)
+                self.assertEqual([row["id"] for row in result["sources"]], [source_id])
+                self.assertEqual([source.id for source in reply.sources], [source_id])
+                self.assertIn("IEEE Computer Society", reply.sources[0].excerpt)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_online_course_answers_use_the_resources_record_and_cite_it(self):
+        source_id = "online_course:kaggle-pandas"
+        for role, query in ((None, "Kaggle Learn Pandas"), (FAMILY, "Pandas")):
+            with self.subTest(role=role, query=query):
+                self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+                reply = self.run_chat(response(function("get_online_course", {"query": query})),
+                    response(answer={"text": "The catalog lists Pandas from Kaggle Learn.", "source_ids": [source_id]}),
+                    chat_request=request(question=f"Tell me about {query}", jobFamily=role))
+                tool_output = next(item["output"] for item in self.client.responses.create.call_args.kwargs["input"]
+                                   if item["type"] == "function_call_output")
+                record = json.loads(tool_output)["data"]
+                self.assertEqual((record["provider"], record["title"]), ("Kaggle Learn", "Pandas"))
+                self.assertEqual([source.id for source in reply.sources], [source_id])
+                self.assertIn(record["description"], reply.sources[0].excerpt)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_no_role_cannot_mix_a_catalog_read_with_a_private_read(self):
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        with patch("app.services.copilot.read_tools.lookup_certification") as lookup, self.assertRaises(CopilotError):
+            self.run_chat(response(function("get_certification", {"query": "Example"}),
+                                   function("get_skill_gap_report", call_id="read-2")),
+                          chat_request=request(question="Tell me how this fits my report", jobFamily=None))
+        lookup.assert_not_called()
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_long_catalog_ids_have_bounded_stable_source_references(self):
+        record = {"id": "credential-with-a-long-id" * 12, "name": "Sample credential"}
+        with patch("app.services.copilot.read_tools.lookup_certification", return_value=record):
+            ids = [self.make_tools().execute("get_certification", '{"query": "Sample credential"}')["sources"][0]["id"]
+                   for _ in range(2)]
+        self.assertEqual(ids[0], ids[1])
+        self.assertTrue(ids[0].startswith("certification-sha256:"))
+        self.assertLessEqual(len(ids[0]), 200)
+
+    def test_missing_certification_and_unavailable_catalog_return_distinct_statuses_without_sources(self):
+        for failure, status in ((None, "not_found"), (HTTPException(503, "Catalog unavailable."), "unavailable")):
+            with self.subTest(status=status), patch("app.services.copilot.read_tools.lookup_certification",
+                                                   return_value=None, side_effect=failure):
+                self.tools = self.make_tools()
+                result = self.tools.execute("get_certification", '{"query": "Unknown credential"}')
+                self.assertEqual(result["status"], status)
+                self.assertNotIn("sources", result)
+                self.assertEqual(self.tools.selected_sources([]), [])
+                with self.assertRaises(ToolContractError):
+                    self.tools.selected_sources(["certification:invented"])
 
     def test_resume_read_replays_reasoning_and_tool_result_then_returns_backend_citation(self):
         reasoning = {"type": "reasoning", "id": "reasoning-1", "summary": [], "encrypted_content": "opaque-content"}
@@ -213,6 +287,22 @@ class ReadOnlyConversationTests(unittest.TestCase):
         self.assertIn("SQL | 0.5 | 0.5 | 0.25 | scored", reply.sources[0].excerpt)
         self.assertIn("Deployment | not scored | not scored | not scored | pending", reply.sources[0].excerpt)
         self.assertEqual(self.saved_report, before)
+
+    def test_displayed_match_question_exposes_the_report_score_and_cites_it(self):
+        question = request(question="how's the 46% match be calculated?", reportId=RUN)
+        for score, expected in [(0.4567, "0.4567"), (0.0, "0.0"), (None, "unavailable")]:
+            with self.subTest(score=score):
+                self.tools = self.make_tools()
+                match = None if score is None else {"score": score, "scored_skill_count": 1, "unscored_skill_count": 1}
+                self.reports.get_report.return_value = {**self.saved_report, "match": match}
+                reply = self.run_chat(response(function("get_skill_gap_report")),
+                    response(answer={"text": "Here is the match from the selected report.", "source_ids": [REPORT_SOURCE]}),
+                    chat_request=question)
+                inputs = self.client.responses.create.call_args.kwargs["input"]
+                tool_output = next(item["output"] for item in inputs if item["type"] == "function_call_output")
+                self.assertEqual(json.loads(tool_output)["data"]["match"], match)
+                self.assertEqual([source.id for source in reply.sources], [REPORT_SOURCE])
+                self.assertIn(f"Overall match score (0–1): {expected}", reply.sources[0].excerpt)
 
     def test_large_report_and_all_resume_sections_offer_at_most_six_valid_sources(self):
         large = deepcopy(self.saved_report)
@@ -306,6 +396,9 @@ class ReadOnlyConversationTests(unittest.TestCase):
             ("get_confirmed_resume", {"sections": ["technical_skills"], "user_id": str(USER)}),
             ("get_confirmed_resume", {"sections": ["technical_skills"], "sql": "UPDATE users SET id=1"}),
             ("get_skill_gap_report", {"report_id": RUN}), ("get_skill_gap_report", {"resume_id": str(RESUME)}),
+            ("get_certification", {}), ("get_certification", {"query": "  "}),
+            ("get_certification", {"query": "x" * 301}), ("get_certification", {"query": "name", "user_id": str(USER)}),
+            ("get_online_course", {"query": " "}), ("get_online_course", {"query": "Pandas", "user_id": str(USER)}),
             ("save_plan", {}), ("run_analysis", {})]
         for name, arguments in invalid:
             with self.subTest(name=name, arguments=arguments), self.assertRaises(ToolContractError):

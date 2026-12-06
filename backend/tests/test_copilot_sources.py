@@ -103,6 +103,8 @@ class SavedReportTests(unittest.TestCase):
         self.assertNotEqual(answer["run_id"], other)
         self.assertEqual(answer["run_id"], selected)
         self.assertEqual(answer["calculation_fingerprint"], "b" * 64)
+        # No skill in this saved fixture has a usable demand weight.
+        self.assertIsNone(answer["match"])
         for key in ("skills", "priority_order", "unscored_skill_ids", "source_index", "limitations"):
             self.assertEqual(answer["report"][key], expected[key])
         self.assertNotIn("user_id", json.dumps(answer))
@@ -121,6 +123,8 @@ class SavedReportTests(unittest.TestCase):
         self.save_run(id=UUID(on_page.id), report=on_page.report)
         selected = self.source.get_report(self.snapshot, report_id=on_page.id)
         self.assertEqual(selected["run_id"], on_page.id)
+        self.assertIsNotNone(on_page.match)
+        self.assertEqual(selected["match"], on_page.match.model_dump())
         self.assertEqual(selected["report"]["policy_version"], on_page.report["policy_version"])
         self.assertEqual(selected["report"]["priority_order"], on_page.report["priority_order"])
         self.assertEqual([(s["skill_gap"], s["priority"]) for s in selected["report"]["skills"]],
@@ -181,6 +185,7 @@ class SavedReportTests(unittest.TestCase):
                         {"report": {**valid, "user_id": str(fixtures.OTHER)}},
                         {"report": {**valid, "resume_id": str(fixtures.SECOND)}},
                         {"report": {**valid, "job_family": "software_engineer"}},
+                        {"report": {**valid, "skills": [{**skill, "demand": "invalid"} for skill in valid["skills"]]}},
                         {"report": {**valid, "skills": [{"skill_name": "private-bad-score"}]}}):
             with self.subTest(fields=list(changes)):
                 self.assert_unavailable(self.save_run(**changes), 503)

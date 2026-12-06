@@ -12,6 +12,7 @@ from app.models import Destination, Resume, SkillGapRunRecord
 from app.services.copilot.readonly import (
     CopilotReadOnlyError, ReadOnlyDatabaseSource, ResumeSnapshot, canonical_hash, confirmed_resume_data,
 )
+from app.services.skill_gaps.match import summarize_match
 
 _RUN_ID = re.compile(r"[0-9a-f]{32}")
 MAX_REPORT_CHARACTERS = 80_000
@@ -114,15 +115,18 @@ class ReadOnlyReportSource(ReadOnlyDatabaseSource):
                     or report.get("resume_id") != str(snapshot.id) or report.get("job_family") != snapshot.job_family
                     or report.get("database_used") is not True):
                 raise ValueError("Saved report ownership does not match")
+            projected = _project_report(report)
             result = {
                 "run_id": report_id, "resume_id": str(snapshot.id), "job_family": snapshot.job_family,
                 "created_at": row.created_at.isoformat(), "completed_at": row.completed_at.isoformat(),
                 "calculation_fingerprint": row.calculation_fingerprint,
                 "freshness": "Saved report for the current resume; current algorithm and cloud versions were not revalidated.",
-                "report": _project_report(report),
+                "match": summarize_match(projected),
+                "report": projected,
             }
             if len(json.dumps(result, ensure_ascii=False, allow_nan=False)) > MAX_REPORT_CHARACTERS:
                 raise ValueError("Saved report is too large for this conversation")
             return result
-        except (SQLAlchemyError, CopilotReadOnlyError, ValueError, TypeError, KeyError, RecursionError, OverflowError):
+        except (SQLAlchemyError, CopilotReadOnlyError, ValueError, TypeError, AttributeError,
+                KeyError, RecursionError, ArithmeticError):
             raise HTTPException(503, "The saved skill-gap report could not be read. Please try again.") from None

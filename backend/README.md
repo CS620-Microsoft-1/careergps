@@ -1508,6 +1508,7 @@ the total reported by `unittest` includes skipped tests.
 
 One pinned `orchestrator-chatbot` answers questions about CareerGPS, job searches and learning.
 It uses the bundled product guide for UI steps and the user's supplied context for general advice.
+It can also look up a named online course or certification in the CareerGPS catalog during setup or in the workspace.
 When a question needs personal saved facts, it can read the confirmed resume and the selected
 skill-gap report. Replies can cite those facts and then suggest a next step. Users run analyses
 and save items through the corresponding product pages.
@@ -1529,8 +1530,7 @@ Preview the definition without cloud access:
 To roll out new rules or guide content, synchronize the definition of the same Agent using
 the setup command without `--dry-run`. Set `ORCHESTRATOR_FOUNDRY_AGENT_VERSION` to the version
 the script reports and restart the backend with the matching code. Every chat turn checks the
-pinned instructions, tools and output schema before inference. The previous v9 definition
-will return HTTP 503 with this code until the matching version is pinned.
+pinned instructions, tools and output schema before inference. A definition mismatch returns HTTP 503.
 
 ### Authentication and data access
 
@@ -1549,15 +1549,27 @@ Fixed SELECTs check user, direction and resume ownership. The reader blocks raw 
 locking queries, commit and flush. It rolls back and closes the transaction before model work
 continues.
 
+Both catalog tools work during signed-in setup and in the workspace. They return public
+resource data and can answer a lookup without a résumé, saved report or recommendation run.
+
+- `get_online_course` accepts a course title or a provider followed by the title in `query`.
+  It uses the online course entries from [the Resources catalog](data/resources.yaml).
+  Listed duration, cost and description come from the entry. A shared title can be qualified by provider.
+- `get_certification` accepts a credential name or catalog ID in `query`. Price, fee note
+  and verification date come from the catalog. Role skill tags are CareerGPS mappings.
+  The provider URL points to the credential's own information.
+
 The resume tool projects only requested technical skills, education, work/research experience
 and projects. Gaps supplies the selected report ID. Copilot reads the same `skill_gap_runs.report`
 after checking the authenticated owner, direction, current resume ID and confirmed content.
 When Gaps has no selected report, or the selected run is stale, unfinished or failed, the tool
 returns an explicit status. Summaries retain the saved scores, completion time, version and
-uncertainty. Unscored results remain unscored.
+uncertainty. The report read includes the same overall `match.score` used by Gaps when available.
+The guide explains its demand-weighted average and how unscored skills are excluded.
 
-Reports have one document-level citation and resumes at most five section citations, so a
-turn offers at most six valid source IDs. Full report data is preserved; only the displayed
+Each resolved course, certification or selected report has one citation. A résumé read can
+cite up to five sections. With two reads per turn, the maximum is six distinct source IDs.
+Full report data is preserved; only the displayed
 excerpt is bounded. Unknown, duplicate and missing citations are rejected. The frontend
 accepts at most eight sources and retains its Evidence view. The previous per-skill citation
 design caused a confirmed HTTP 502 when more than eight IDs were returned; the 23-skill and

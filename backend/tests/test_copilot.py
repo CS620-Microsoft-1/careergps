@@ -52,7 +52,8 @@ def chat_settings(**changes):
 class CopilotConfigurationTests(unittest.TestCase):
     def test_main_contract_drift_is_detected(self):
         definition = agent_definition("fixture-model")
-        self.assertEqual([tool["name"] for tool in definition["tools"]], ["get_confirmed_resume", "get_skill_gap_report"])
+        self.assertEqual([tool["name"] for tool in definition["tools"]],
+                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course"])
         self.assertTrue(matches_contract(definition))
         for key, replacement in (
             ("tools", [{"type": "function", "name": "unregistered"}]),
@@ -116,7 +117,8 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual(len(preview), 1)
         self.assertEqual(preview[0]["role"], "main")
         self.assertEqual(preview[0]["name"], MAIN_REFERENCE["name"])
-        self.assertEqual([tool["name"] for tool in preview[0]["definition"]["tools"]], ["get_confirmed_resume", "get_skill_gap_report"])
+        self.assertEqual([tool["name"] for tool in preview[0]["definition"]["tools"]],
+                         ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course"])
         self.assertEqual(preview[0]["definition"]["model"], "fixture-model")
         guide = (BACKEND_ROOT / "app/prompts/copilot/ProductGuide.md").read_text(encoding="utf-8").strip()
         self.assertTrue(guide)

@@ -59,6 +59,10 @@ class ReportReadArguments(Contract):
     pass
 
 
+class CatalogReadArguments(Contract):
+    query: str = Field(min_length=1, max_length=300)
+
+
 class CopilotCapabilities(Contract):
     dataReadsEnabled: bool
 
