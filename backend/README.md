@@ -3,7 +3,8 @@
 Python 3.12+ · FastAPI · SQLAlchemy · Alembic · PostgreSQL (hosted on Supabase). See [ADR-002](../docs/decisions/ADR-002-CareerGPS-Backend.md).
 
 The whole team shares **one Supabase Postgres database** for application data.
-The current JD analysis queue and results are stored locally, as described below.
+JD analysis saves validated results to `job_postings_analyses` and its five lists; its working
+queue is a local SQLite file per run, as described below.
 
 ## Setup
 
@@ -255,6 +256,7 @@ app/
 ├── api/
 │   ├── deps.py              # get_db, get_current_user (token), get_current_db_user (token + users row)
 │   └── routes/
+│       ├── action_plans.py  # POST /action-plans/suggestions (suggested action plan)
 │       ├── health.py        # GET /health, GET /health/db
 │       ├── me.py            # POST /me, GET /me, PATCH /me, DELETE /me, GET /me/resume, POST /me/resumes
 │       ├── resumes.py       # POST /resumes/analyze, /analyze/stream (no persistence)
@@ -276,8 +278,10 @@ app/
 ├── schemas/
 │   ├── me.py                # /me requests and responses
 │   └── market.py            # NormalizedPosting, MarketProfile
+├── prompts/action_plan/     # action-plan-agent Instructions + response format (paste into Foundry)
 └── services/
     ├── accounts.py          # creates and updates users + their confirmed résumés
+    ├── action_plans/        # suggested action plan: candidates, Agent call, checks, rule fallback, cache
     ├── agent_calls.py       # records every Foundry Agent call in agent_calls
     ├── audit.py             # records every data write in audit_log
     ├── model_prices.py      # token prices for the cost estimate
@@ -460,7 +464,9 @@ python -m scripts.sync_github_projects --source cool_coders --dry-run
 Skills are assigned by keyword rules in `app/services/github_projects.py`, and a project is
 only offered for a role when its own name or description names a skill specific to that role.
 The agent sees at most 25 candidates per request, the ones that cover the most
-high-priority gaps.
+high-priority gaps. For skill-gap analysis recommendations, it receives project IDs,
+mapped CareerGPS skill IDs, and estimated hours. The Resources page uses the catalog
+for project titles, descriptions, and links.
 
 **Re-syncing.** The script refreshes the seed file. Review changes to
 `data/github_projects.json` in a PR, then seed the database to add new projects. Existing
@@ -719,9 +725,10 @@ The JD implementation follows the résumé feature's route/schema/Agent/pipeline
 | `app/schemas/job_posting_analysis.py` | Request/response models and strict JSON/schema validation |
 | `app/schemas/job_posting_analysis_v13.json` | Active 28-field version 13 output contract; the v10 schema remains as a historical reference |
 | `app/services/job_posting_analysis_agent.py` | Fixed Agent invocation and local evidence/compensation checks |
-| `app/services/job_posting_analysis_pipeline.py` | Read-only JP source, orchestration and disabled future-save boundary |
+| `app/services/job_posting_analysis_pipeline.py` | Read-only JP source, orchestration and the results destination hook |
+| `app/services/job_analysis_results.py` | Saving results to the database, failure/duplicate exclusions, and choosing the weekly batch |
 | `app/services/local_job_analysis_store.py` | Local queue/results, heartbeats and interruption recovery |
-| `scripts/job_posting_analysis_worker.py` | Batch processing and queue-only submission |
+| `scripts/job_posting_analysis_worker.py` | Batch processing, queue-only submission, and the weekly `--sample` run |
 
 HTTP requests and the worker share the same pipeline and validation. The six JD test
 modules cover Agent/validation, pipeline/source, store/recovery, HTTP, worker/CLI and storage schema.
@@ -734,14 +741,15 @@ instructions, model, reasoning or response format.
 
 Source reads use short PostgreSQL transactions with `SET TRANSACTION READ ONLY` and a
 connection-scoped SELECT guard. Sessions close before Agent calls. This restriction applies
-to JD analysis; the existing scraper still has its own source-data writes. JD analysis does
-not query or write `job_postings_analyses`, `ingest_runs` or another cloud result/state table.
+to JD analysis; the existing scraper still has its own source-data writes. Results are written
+through a separate session (`DatabaseResults`), never through the source connection.
 
 Configure these independent JD settings using the placeholders in `.env.example`:
 
 | Setting | Purpose |
 |---|---|
-| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Existing Foundry project hosting version 13 |
+| `JOB_ANALYSIS_PROJECT_ENDPOINT` | Foundry project hosting the job analysis Agent |
+| `JOB_ANALYSIS_AGENT_NAME` / `JOB_ANALYSIS_AGENT_VERSION` | Saved Agent to call, default `job-analysis-agent` / `13`; the output contract is v13 either way |
 | `JOB_ANALYSIS_TIMEOUT_SECONDS` | Agent request timeout, default 600 |
 | `JOB_ANALYSIS_ADMIN_TOKEN` | Private server-only HTTP management token; blank disables submission |
 | `JOB_ANALYSIS_LOCAL_DIR` | Base directory; relative paths resolve from `backend/`, and the pipeline always adds `/v13` |
@@ -774,13 +782,31 @@ The queue survives restarts and permits one current attempt per posting. Failed 
 retain the previous successful result. JSON writes use a temporary file and replacement;
 SQLite remains the committed source of truth during interruption recovery.
 
-`app/services/job_posting_analysis_pipeline.py` reserves the internal function
-`save_analysis_to_supabase(job_posting_id=..., structured_data=...)` for the future
-`job_postings_analyses` destination. It always raises `SupabaseAnalysisPersistenceNotEnabled`;
-the function neither opens connections nor reads configuration and is not called by the current
-pipeline or HTTP API.
-It is not a Supabase REST endpoint. Once the database owner prepares the table, this boundary
-can be implemented using the backend's existing SQLAlchemy connection pattern.
+### Database results and the weekly run
+
+A validated result is saved to `job_postings_analyses` and its five lists in one transaction
+(`app/services/job_analysis_results.py`), before the local queue marks it done; a re-analysis
+replaces the posting's rows. If that save fails, the posting stays queued. An answer that fails
+validation is recorded in `job_analysis_exclusions` (reason `failed`) and is not sent again until
+the posting's `content_hash` changes.
+
+The weekly GitHub Actions workflow (`.github/workflows/ingest-postings.yml`) runs the ingest and
+then `python -m scripts.job_posting_analysis_worker --sample`, which:
+
+1. Reads focus-title postings first seen in the last 90 days (`--window-days`).
+2. Skips postings already analyzed at their current text, and failures whose text is unchanged.
+   Postings analyzed at an older text are re-analyzed first.
+3. Records postings with the same lowercased title and description as one already analyzed (or
+   chosen) as `duplicate` instead of analyzing them.
+4. Gives each role a budget of 50 analyses per run (`--per-role`): changed postings first, then new
+   ones one company at a time, newest first. Agent cost is at most 150 calls a week however large
+   the ingest grows, and every run adds the newest postings; demand statistics should use the
+   most recent analyses per role (about 400 per role keeps a percentage within ±5 points).
+5. Analyzes the chosen postings `--concurrency` at a time (default 6), at most `--max-jobs` per run,
+   and records one `job_analysis.ran` audit row with the counts.
+
+The workflow signs in to Azure as `id-careergps-api` (the identity with Foundry User), and needs
+`JOB_ANALYSIS_PROJECT_ENDPOINT` in the `BACKEND_ENV` secret.
 
 The repository now includes schema-only PostgreSQL models and migration `7d2c91a4e8b6`
 (after the résumé migration `02a858fed0df`): one `job_postings_analyses` parent and five
@@ -1118,6 +1144,79 @@ scores don't change.
     entry that uses a course name ("built a machine learning model") is found by mistake; the
     student answers "Not now".
 
+## Action plan Agent
+
+`POST /action-plans/suggestions` builds one suggested action plan for the latest completed Skill Gap run
+of a direction. The `/plan` page shows it on request; nothing is saved until the student adds it.
+
+**What goes in.** The run's top gaps, by name and in priority order (no scores or grades), and
+*candidates*: the specialists' own shortlists, never the whole catalog.
+
+| Type | Shortlist | Cap |
+| --- | --- | --- |
+| project | the project Agent's shortlist (`resources_agent._candidates`), its picks first | 20 |
+| certification | the role's certification catalog (`certifications.catalog.for_family`), the skill-match picks (`certifications.ranking.rank`) first | 12 |
+| school course, online course, student org | the Resources list (`resources.resources_for`) | 8 each |
+
+Project Agent picks come from its per-run cache (`local_results/project_recommendations/`); without
+one, the free rule ranking stands in. No specialist Agent is called. The top gaps follow the Gaps page
+(`certifications.ranking.top_gaps`: a positive gap and evidence below 0.7). Taken school courses and plan items marked done are removed; saved-but-not-done items stay.
+When the project Agent's shortlist gets shorter, revisit `PROJECT_CAP` in `services/action_plans/candidates.py`.
+
+**What comes out.** One `balanced` plan: an ordered main path (`steps`, the first is "now") and
+`alongside` (clubs). Composition: 2–3 projects, 1–2 classes, 1–2 online courses, 1–2 certifications and
+1–2 clubs, each only when a candidate exists and never padded. Order: learn, then prove, then certify.
+Each item has a mentor-voice `reason`, or `""` when there is none (rule plan, filled-in step); the card
+then shows only the skills it closes. `covered_skill_ids`, `project_hours` and `uncovered_skill_ids`
+are computed in Python, never by the Agent.
+
+**Saving it.** "Add all" calls `PUT /plan/suggested` (`job_family`, `steps`, `alongside`) once: in one
+transaction, every saved item of the role loses its `plan_items.position` (migration `87997d3ab0f7`), new
+ids are saved, and `steps` get positions 1..N. Done items stay done. Any id not in the student's resources → 404 and nothing is saved.
+`PUT /plan/items/{id}` (one card) never sets a position, so a single step slots in by gap.
+
+**Flow** (`services/action_plans/`):
+
+```text
+gaps → candidates.py (shortlists) → agent.py (action-plan-agent) → validation.py → planner.py (cards, totals, cache)
+                                                └─ error, bad answer or not configured → rules.py (free rule plan)
+```
+
+- `validation.py` keeps only candidate ids and skills each candidate really closes, puts clubs in
+  `alongside`, drops items over a type's maximum and fills a missed minimum with the best-ranked unused
+  candidate (with an empty `reason`). A filler goes before the first step that
+  should come after it (biggest gap, then learn → prove → certify); the Agent's own steps keep their order.
+- Only Agent plans are cached, at `local_results/action_plans/{run_id}/{key}.json`. The key hashes the
+  Agent input, `Instructions.md`, `response-format.json` and the Agent version, so a taken course, new
+  specialist picks, a prompt edit or a new version gets a fresh plan. Rule plans are never cached. The cache
+  is best-effort: if it can't be read or written, the student still gets the plan (the Agent is just
+  asked again next time).
+  One lock per run: two requests at once make one Agent call.
+- Errors: 404 no run for the direction, 409 run running or failed, 503 storage unavailable. An Agent
+  failure is not an error: the answer is the rule plan with `"source": "rules"`.
+- `POST /action-plans/suggestions/stream` returns the same plan as NDJSON for the live view: one
+  `{"type": "stage"}` line per build stage (`gaps` with the gap names, `candidates` with counts per type
+  and up to 12 catalog titles, then `cached`, or `agent` → `checking`, or `rules`), then a `result` line
+  (`{"suggestions": …}`) or an `error` line (`{"status", "detail"}`). Run and storage problems are still
+  plain 404/409/503 before streaming starts. The stages come from `planner.suggest(..., on_event=...)`.
+
+**Configuration** (`backend/.env`, see `.env.example`): `ACTION_PLAN_FOUNDRY_PROJECT_ENDPOINT`,
+`ACTION_PLAN_FOUNDRY_AGENT_NAME` (default `action-plan-agent`) and `ACTION_PLAN_FOUNDRY_AGENT_VERSION`
+(`latest`, or a number to pin one). Without an endpoint, every request gets the rule plan.
+
+**Changing the prompt.**
+
+1. Edit `app/prompts/action_plan/Instructions.md` (and `response-format.json` if the shape changes;
+   `tests/test_action_plan_schemas.py` keeps it in sync with `app/schemas/action_plans.py`).
+2. In the Foundry portal, paste both into `action-plan-agent` (model gpt-6-luna, reasoning medium,
+   no tools, response format JSON schema) and save.
+3. Run the live check with fake data (needs `az login`; not part of CI):
+   ```bash
+   python -m tests.manual_action_plan_smoke   # input: docs/contracts/action-plan-input.example.json
+   ```
+   It prints the plan, counts per type, what the checks dropped or filled, and text-rule warnings.
+   Fills or warnings mean the prompt needs work.
+
 ## Agent call metrics
 
 Every Foundry Agent request (`responses.create`) writes one row to `agent_calls` (migration
@@ -1125,8 +1224,9 @@ Every Foundry Agent request (`responses.create`) writes one row to `agent_calls`
 (`run_id`), `status`, `error_type`, `latency_ms`, the four token counts and `cost_usd`. Prompts and
 answers are never stored; an error keeps only its class name.
 
-- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent and
-  the three Skill Gap groups (through `skill_gaps/transport.create_response`). A new call site must
+- **Which calls:** résumé classification, job posting analysis, the resources (projects) Agent, the
+  three Skill Gap groups (through `skill_gaps/transport.create_response`) and the action plan Agent
+  (with the Skill Gap run it plans from as `run_id`). A new call site must
   wrap its request: `agent_calls.call(name, version, client.responses.create, **kwargs)`.
   `tests/test_agent_calls.py` fails if any `responses.create(` in `app/` is called directly.
 - **Latency** is `responses.create` alone, not creating or deleting the conversation.

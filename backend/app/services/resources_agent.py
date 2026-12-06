@@ -108,7 +108,20 @@ def recommend_projects(
     }
     if verified_skill_gaps is not None:
         payload["verified_skill_gaps"] = verified_skill_gaps
-        payload["matching_rule"] = "Only claim a gap when its skill_id is in the project's supported_skill_ids. The definition specifies what that skill means."
+        payload["candidate_projects"] = [
+            {
+                "id": project["id"],
+                "supported_skill_ids": project.get("supported_skill_ids", []),
+                "estimated_hours": project["estimated_hours"],
+            }
+            for project in candidates
+        ]
+        payload["matching_rule"] = (
+            "Rank projects by how well their supported_skill_ids cover verified_skill_gaps, "
+            "which are listed in priority order. Only claim a gap whose skill_id is supported "
+            "by that project. Use estimated_hours to respect the time budget. "
+            "Return an empty prerequisites_to_check list."
+        )
 
     with (
         DefaultAzureCredential() as credential,
@@ -188,7 +201,7 @@ def recommend_projects(
                 continue
             item["addressed_gaps"] = matched
             item["addressed_skill_ids"] = [by_name[name] for name in matched]
-            item["prerequisites_to_check"] = [p for p in item["prerequisites_to_check"] if p in project.get("prerequisites", [])]
+            item["prerequisites_to_check"] = list(project.get("prerequisites", []))
             item["why_recommended"] = "This project provides practice in: " + ", ".join(matched) + "."
         else:
             supported_names = {name.casefold() for name in project.get("skills_practiced", [])}

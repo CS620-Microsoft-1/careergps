@@ -7,7 +7,8 @@ and how it is named:
 - plans/<user uuid>.json                                   saved resources before plan_items; removed if still there
 - web_skill_gaps/<run id>/                                 each skill-gap run's inputs and Agent output
 - web_skill_gaps/_branch_cache/.../<hash of user id>/      cached Agent responses (both cache formats)
-- project_recommendations/<run id>.json                    project picks per run
+- project_recommendations/<run id>.json                    legacy project picks per run
+- project_recommendations/skill_ids/<run id>.json          project picks matched by skill ID
 - certifications/<run id>.json, action_plans/<run id>/     no longer written; removed if still there
 
 Run ids must be collected from skill_gap_runs before the user is deleted. Every id is validated
@@ -19,7 +20,7 @@ from pathlib import Path
 import shutil
 from uuid import UUID
 
-from app.core.config import BACKEND_ROOT
+from app.core.config import BACKEND_ROOT, PROJECT_PICKS_SUBDIR
 from app.services.skill_gaps.branch_cache import BranchCache
 from app.services.skill_gaps.entry_level_cache import EntryLevelBranchCache
 from app.services.skill_gaps.run_store import delete_run_folders
@@ -77,6 +78,7 @@ def delete_local_user_data(user_id: UUID | str, run_ids: Iterable[UUID | str],
     run_files = 0
     for run in runs:
         for path in (root / "project_recommendations" / f"{run}.json",
+                     root / PROJECT_PICKS_SUBDIR / f"{run}.json",
                      root / "certifications" / f"{run}.json",
                      root / "action_plans" / run):
             run_files += int(_remove(path))

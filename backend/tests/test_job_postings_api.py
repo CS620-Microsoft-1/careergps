@@ -9,7 +9,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -157,6 +157,7 @@ class JobPostingsApiTests(unittest.TestCase):
                 settings = SimpleNamespace(
                     job_analysis_project_endpoint="https://example.test/project",
                     job_analysis_timeout_seconds=600.0,
+                    job_analysis_agent_name="job-analysis-agent", job_analysis_agent_version="13",
                     job_analysis_local_dir=configured_root,
                 )
                 fake = FakeAgent()
@@ -165,8 +166,11 @@ class JobPostingsApiTests(unittest.TestCase):
                     patch("app.api.deps.BACKEND_ROOT", sandbox),
                     patch("app.api.deps.SessionLocal", self.session_factory),
                     patch("app.api.deps.FoundryJobPostingAnalysisService", return_value=fake),
+                    # Saving to the database is covered by tests/test_job_analysis_results_postgres.py.
+                    patch("app.api.deps.DatabaseResults", return_value=Mock()) as results,
                 ):
                     pipeline = get_job_analysis_pipeline()
+                    self.assertIs(results.return_value, pipeline.results)
                     self.assertEqual(actual_root / "v13", pipeline.store.directory)
                     self.assertIsNone(pipeline.get_analysis(self.job_id))
                     self.assertEqual(1, pipeline.enqueue_missing())
@@ -317,6 +321,7 @@ class JobPostingsApiTests(unittest.TestCase):
         settings = SimpleNamespace(
             job_analysis_project_endpoint="https://example.test/project",
             job_analysis_timeout_seconds=600,
+            job_analysis_agent_name="job-analysis-agent", job_analysis_agent_version="13",
             job_analysis_local_dir=self.directory,
         )
         for error in (sqlite3.OperationalError("secret path"), OSError("secret path")):
