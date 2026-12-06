@@ -1,4 +1,4 @@
-"""Bounded v9 conversation inputs, tool arguments and chat replies."""
+"""Bounded conversation inputs, tool arguments and chat replies."""
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -27,7 +27,7 @@ class CopilotSource(Contract):
 class CopilotRequest(Contract):
     question: str = Field(min_length=1, max_length=2000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=20)
-    jobFamily: JobFamily
+    jobFamily: JobFamily | None = None
     # Untrusted UI selector only; the reader rechecks owner, direction and current resume/hash.
     reportId: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")] | None = None
 
@@ -35,6 +35,8 @@ class CopilotRequest(Contract):
     def bounded_context(self):
         if len(self.question) + sum(len(turn.text) for turn in self.history) > MAX_CONTEXT_CHARACTERS:
             raise ValueError("Conversation context exceeds 24,000 characters.")
+        if self.reportId is not None and self.jobFamily is None:
+            raise ValueError("Select a career direction before choosing a saved report.")
         return self
 
 
@@ -65,4 +67,4 @@ class CopilotReply(Contract):
     text: str = Field(min_length=1, max_length=8000)
     sources: list[CopilotSource] = Field(default_factory=list, max_length=8)
     mode: Literal["foundry_chat"] = "foundry_chat"
-    jobFamily: JobFamily
+    jobFamily: JobFamily | None

@@ -2,6 +2,11 @@
 
 The [product guide](../backend/app/prompts/copilot/ProductGuide.md) contains the navigation instructions and control labels that Copilot uses to answer questions about CareerGPS.
 
+The setup header and workspace navigation both offer **Copilot**. Signed-in users can ask product,
+career and learning questions before choosing a destination. The backend supplies this current
+availability on each turn to the pinned agent. Saved résumé and report questions use the active
+destination in the workspace.
+
 | Guide section | Implementation references |
 | --- | --- |
 | [Finding a page](../backend/app/prompts/copilot/ProductGuide.md#finding-a-page) | [Navigation](../frontend/components/layout/navbar.tsx) · [Page names](../frontend/lib/nav.ts) |

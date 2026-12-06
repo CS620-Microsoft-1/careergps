@@ -156,12 +156,19 @@ it("passes cancellation through to the authenticated request", async () => {
   await assert.rejects(respondToCopilot({ question: "Hi", history: [], jobFamily }, controller.signal), { name: "AbortError" });
 });
 
-it("rejects a missing direction without making a request", async () => {
-  let called = false;
-  globalThis.fetch = async () => { called = true; return Response.json(reply); };
-  await assert.rejects(respondToCopilot({ question: "Hello", history: [] }, new AbortController().signal),
+it("sends role-free questions without a direction or report and accepts only a matching reply", async () => {
+  const request = { question: "How do I compare roles?", history: [] };
+  const signal = new AbortController().signal;
+  globalThis.fetch = async (_url, options) => {
+    assert.deepEqual(JSON.parse(String(options?.body)), request);
+    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer test-token");
+    return Response.json({ ...reply, jobFamily: null });
+  };
+  assert.equal((await respondToCopilot(request, signal)).text, reply.text);
+  globalThis.fetch = async () => Response.json(reply);
+  await assert.rejects(respondToCopilot(request, signal), /different career direction/);
+  await assert.rejects(respondToCopilot({ ...request, reportId: "a".repeat(32) }, signal),
     (error: unknown) => error instanceof ApiError && error.status === 409);
-  assert.equal(called, false);
 });
 
 it("rejects a conversation reply for a different direction", async () => {

@@ -1534,9 +1534,11 @@ will return HTTP 503 with this code until the matching version is pinned.
 
 ### Authentication and data access
 
-CareerGPS login is reused in the existing dashboard. `POST /copilot/chat` accepts the question,
-bounded recent text history, `jobFamily` and an optional `reportId`. Identity comes from the
-verified bearer token. The report ID is only an untrusted selector; the backend independently
+Copilot uses the signed-in user's verified bearer token during setup and in the workspace.
+`POST /copilot/chat` accepts the question, bounded recent text history and an optional `jobFamily`.
+With no direction, product, career and learning questions work before onboarding creates a profile.
+Personal tools are disabled for the turn and the reply has a null `jobFamily`. A request with a
+direction requires the CareerGPS profile and may include a `reportId`. The report ID is only an untrusted selector; the backend independently
 checks its owner, direction, current resume ID and canonical content hash. No browser-supplied
 identity or saved-data payload is accepted. `GET /copilot/capabilities` exposes local enablement
 and binding readiness without a model call. The intermediate `GET /copilot/resume` debugging

@@ -19,7 +19,9 @@ type AccountContextValue = AccountState<User> & {
 const AccountContext = createContext<AccountContextValue | null>(null);
 
 /** The signed-in student, shared by the nav bar and the pages. Works from Supabase alone if the API is down. */
-export function AccountProvider({ children }: { children: React.ReactNode }) {
+export function AccountProvider({ children, identityFallback }: {
+  children: React.ReactNode; identityFallback?: React.ReactNode;
+}) {
   const [state, setState] = useState<AccountState<User>>({ status: "loading", email: null, authUserId: null, user: null });
   const session = useRef<AccountSession<User, Changes> | null>(null);
 
@@ -54,7 +56,9 @@ export function AccountProvider({ children }: { children: React.ReactNode }) {
   const displayName = name || state.email?.split("@")[0] || "";
   return (
     <AccountContext value={{ ...state, update, displayName, initials: initialsOf(displayName || "S") }}>
-      <Fragment key={state.authUserId ?? "signed-out"}>{children}</Fragment>
+      <Fragment key={state.authUserId ?? "signed-out"}>
+        {state.status === "loading" && !state.authUserId && identityFallback !== undefined ? identityFallback : children}
+      </Fragment>
     </AccountContext>
   );
 }

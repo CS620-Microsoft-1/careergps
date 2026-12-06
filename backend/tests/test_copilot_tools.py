@@ -106,7 +106,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.assertEqual(reply.text, "The complete reply.")
                 self.assertEqual(reply.sources, [])
                 self.client.responses.create.assert_called_once()
-                sent = json.loads(self.client.responses.create.call_args.kwargs["input"][0]["content"])
+                sent = json.loads(self.client.responses.create.call_args.kwargs["input"][-1]["content"])
                 self.assertEqual(sent["history"], current.model_dump()["history"])
                 self.assertEqual(sent["question"], current.question)
                 self.assertNotIn(str(USER), json.dumps(sent))
@@ -129,7 +129,7 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.client.responses.create.assert_called_once()
                 call = self.client.responses.create.call_args.kwargs
                 self.assertEqual(call["extra_body"]["agent_reference"], REFERENCE)
-                payload = json.loads(call["input"][0]["content"])
+                payload = json.loads(call["input"][-1]["content"])
                 self.assertEqual(payload["question"], question)
                 self.assertEqual(payload["history"], history)
                 enabled = set(payload["capabilities"]["enabled"])
@@ -141,6 +141,29 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.assertNotIn("recommendations", unavailable)
                 self.assertEqual(reply.text, answer)
                 self.assertEqual(reply.sources, [])
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_no_role_chat_can_answer_without_personal_tools_or_sources(self):
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        current = request(question="How should I start learning SQL?", jobFamily=None)
+        reply = self.run_chat(response(answer={"text": "Start with SELECT.", "source_ids": []}), chat_request=current)
+        self.assertIsNone(reply.jobFamily)
+        self.assertEqual(reply.sources, [])
+        self.client.responses.create.assert_called_once()
+        call = self.client.responses.create.call_args.kwargs
+        self.assertEqual(call["tool_choice"], "none")
+        self.assertEqual([(item.get("type"), item.get("role")) for item in call["input"]],
+                         [("message", "developer"), ("message", "user")])
+        payload = json.loads(call["input"][-1]["content"])
+        self.assertIsNone(payload["job_family"])
+        self.assertIn("learning_guidance", payload["capabilities"]["enabled"])
+        self.assertIn("confirmed_resume_read", payload["capabilities"]["unavailable"])
+        self.assertIn("saved_skill_gap_report_read", payload["capabilities"]["unavailable"])
+        for attempt in (response(function()), response(function("get_skill_gap_report")),
+                        response(answer={"text": "From your résumé.", "source_ids": [RESUME_SOURCE]})):
+            with self.subTest(output=attempt.output), self.assertRaises(CopilotError):
+                self.run_chat(attempt, chat_request=current)
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
 

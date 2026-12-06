@@ -48,7 +48,7 @@ export function createCopilotStorage(owner: string | null, getStorage: () => Pic
 }
 const INITIAL: CopilotState = {
   loaded: false, open: false, conversationId: null, createdAt: null, draft: "", messages: [],
-  pendingId: null, error: null, storageWarning: null, resumeContext: null, unavailableReason: null,
+  pendingId: null, error: null, storageWarning: null, resumeContext: null, unavailableReason: "Loading your account. Please wait.",
 };
 const sourceSchema = z.object({ id: z.string().max(200), label: z.string().max(200), excerpt: z.string().max(4000) });
 const resumeContextSchema = z.object({
@@ -60,8 +60,7 @@ const messageSchema = z.object({
   createdAt: z.iso.datetime(), analysisId: z.union([z.literal(SAMPLE_ANALYSIS_ID), z.string().regex(/^[0-9a-f]{32}$/)]).optional(),
   resumeContext: resumeContextSchema.optional(), mode: z.literal("foundry_chat").optional(), sources: z.array(sourceSchema).max(10).optional(),
   replyState: z.enum(["pending", "completed", "failed", "cancelled", "interrupted"]).optional(),
-}).refine(message => Boolean(message.analysisId) !== Boolean(message.resumeContext)
-  && (!message.mode || Boolean(message.resumeContext)));
+}).refine(message => message.mode ? !message.analysisId : Boolean(message.analysisId) !== Boolean(message.resumeContext));
 const storedSchema = z.object({
   version: z.literal(1), open: z.boolean(), conversationId: z.string().min(1).max(100),
   createdAt: z.iso.datetime(), draft: z.string().max(MAX_COPILOT_INPUT), messages: z.array(messageSchema),
@@ -69,10 +68,6 @@ const storedSchema = z.object({
 const chatReplySchema = z.object({ text: z.string().min(1).max(8000), sources: z.array(copilotSourceSchema).max(8), mode: z.literal("foundry_chat") });
 const contextKey = (context: CopilotResumeContext | null | undefined) => context
   ? JSON.stringify([context.jobFamily, context.resumeId ?? null, context.confirmedAt ? Date.parse(context.confirmedAt) : null]) : null;
-const messageContextKey = (message: CopilotMessage) => {
-  const key = contextKey(message.resumeContext) ?? message.analysisId;
-  return message.mode ? `${message.mode}:${key}` : key;
-};
 
 /** One continuous conversation. Storage and responder are injectable for the backend and offline tests. */
 export class CopilotSession {
@@ -94,7 +89,9 @@ export class CopilotSession {
   getServerSnapshot = () => INITIAL;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   initialize = () => {
-    if (this.state.loaded) return;
+    // A cached layout can reconnect after another layout updated this account’s history.
+    // Protect messages that are still in flight or could only be kept in memory.
+    if (this.state.pendingId || this.state.storageWarning) return;
     let storageWarning: string | null = null;
     try {
       const raw = this.deps.read();
@@ -102,13 +99,18 @@ export class CopilotSession {
         const saved = storedSchema.parse(JSON.parse(raw));
         if (new Set(saved.messages.map(m => m.id)).size !== saved.messages.length) throw new Error("Duplicate messages");
         const messages = saved.messages.map(m => m.replyState === "pending" ? { ...m, replyState: "interrupted" as const } : m);
-        this.update({ ...saved, messages, loaded: true }, false);
+        this.update({ ...saved, messages, loaded: true, error: null }, false);
         return;
       }
     } catch {
       storageWarning = "Saved messages could not be loaded. This visit will not overwrite the saved history.";
     }
-    this.update({ loaded: true, conversationId: this.id(), createdAt: this.now(), storageWarning }, false);
+    if (storageWarning && this.state.loaded) {
+      this.update({ storageWarning }, false);
+      return;
+    }
+    this.update({ loaded: true, conversationId: this.id(), createdAt: this.now(),
+      messages: [], draft: "", open: false, error: null, storageWarning }, false);
   };
   private update(patch: Partial<CopilotState>, persist = true) {
     this.state = { ...this.state, ...patch };
@@ -126,18 +128,18 @@ export class CopilotSession {
   setResumeContext = (resumeContext: CopilotResumeContext | null, unavailableReason: string | null = null) => {
     const changed = contextKey(resumeContext) !== contextKey(this.state.resumeContext);
     const reportChanged = resumeContext?.reportId !== this.state.resumeContext?.reportId;
-    if (changed || reportChanged) this.cancel();
-    if (changed || reportChanged || unavailableReason !== this.state.unavailableReason) {
-      this.update({ resumeContext, unavailableReason, error: null }, false);
+    if (!changed && !reportChanged && unavailableReason === this.state.unavailableReason) return;
+    if (this.state.pendingId) {
+      // A general reply carries no selected role or saved data. Let it finish if a role loads mid-turn.
+      const pending = this.state.messages.find(turn => turn.id === this.state.pendingId);
+      if (unavailableReason || pending?.resumeContext) this.cancel();
     }
-  };
-  private currentContextKey = () => {
-    const key = contextKey(this.state.resumeContext);
-    return key ? `foundry_chat:${key}` : null;
+    this.update({ resumeContext, unavailableReason, error: null }, false);
   };
   private completedHistory(message: CopilotMessage) {
-    const context = messageContextKey(message);
-    const messages = this.state.messages.filter(turn => turn.id !== message.id && messageContextKey(turn) === context);
+    const context = contextKey(message.resumeContext);
+    const messages = this.state.messages.filter(turn => turn.id !== message.id && turn.mode === message.mode
+      && contextKey(turn.resumeContext) === context);
     const history: { role: "user" | "assistant"; text: string }[] = [];
     for (let index = 0; index < messages.length - 1; index++) {
       const question = messages[index];
@@ -173,12 +175,12 @@ export class CopilotSession {
       this.update({ error: "Please use 2,000 characters or fewer." }, false);
       return;
     }
-    if (!this.currentContextKey()) {
-      this.update({ error: this.state.unavailableReason ?? "Sign in and select a career direction to use Copilot." }, false);
+    if (this.state.unavailableReason) {
+      this.update({ error: this.state.unavailableReason }, false);
       return;
     }
     const message: CopilotMessage = { id: this.id(), role: "user", text, createdAt: this.now(),
-      resumeContext: this.state.resumeContext!, mode: "foundry_chat", replyState: "pending" };
+      resumeContext: this.state.resumeContext ?? undefined, mode: "foundry_chat", replyState: "pending" };
     this.update({ messages: [...this.state.messages, message], draft: "", error: null });
     await this.run(message.id);
   };
@@ -190,8 +192,12 @@ export class CopilotSession {
   private async run(messageId: string) {
     const message = this.state.messages.find(m => m.id === messageId);
     if (!message) return;
-    if (messageContextKey(message) !== this.currentContextKey()) {
-      this.update({ error: "This question belongs to another résumé or direction. Send a new question for the selected résumé." }, false);
+    if (this.state.unavailableReason) {
+      this.update({ error: this.state.unavailableReason }, false);
+      return;
+    }
+    if (message.mode !== "foundry_chat" || contextKey(message.resumeContext) !== contextKey(this.state.resumeContext)) {
+      this.update({ error: "This question belongs to another résumé or direction. Send a new question to continue here." }, false);
       return;
     }
     const resumeContext = this.state.resumeContext;
@@ -208,7 +214,7 @@ export class CopilotSession {
       if (controller.signal.aborted || this.controller !== controller) return;
       this.controller = null;
       // Conversation scope does not assert that any résumé data was read.
-      const identity = { resumeContext: resumeContext!, mode: "foundry_chat" as const };
+      const identity = { resumeContext: resumeContext ?? undefined, mode: "foundry_chat" as const };
       this.update({
         messages: [...this.state.messages.map(m => m.id === messageId ? { ...m, ...identity, replyState: "completed" as const } : m),
           { id: this.id(), role: "assistant", createdAt: this.now(), ...identity, text: reply.text, sources: reply.sources }], pendingId: null });

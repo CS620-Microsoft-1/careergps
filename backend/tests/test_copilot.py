@@ -184,12 +184,30 @@ class CopilotApiTests(unittest.TestCase):
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
 
-    def test_onboarding_and_explicit_family_are_required(self):
+    def test_general_chat_during_onboarding_requires_only_a_verified_login(self):
+        body = {"question": "How do I choose my first target role?"}
+        self.assertEqual(self.client.post("/copilot/chat", json=body).status_code, 401)
+        self.service.chat.assert_not_called()
+        self.resumes.require_account.side_effect = HTTPException(403, "Finish onboarding first")
+        self.service.chat.return_value = CopilotReply(text="Choose a destination during setup.", jobFamily=None)
+        result = self.client.post("/copilot/chat", json=body, headers={"Authorization": "Bearer test"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIsNone(result.json()["jobFamily"])
+        self.assertEqual(result.headers["Cache-Control"], "no-store")
+        request, context = self.service.chat.call_args.args
+        self.assertIsNone(request.jobFamily)
+        self.assertIsNone(context.job_family)
+        self.assertEqual(context.user_id, USER_ID)
+        self.resumes.require_account.assert_not_called()
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_role_scoped_chat_requires_onboarding_and_valid_selectors(self):
         self.resumes.require_account.side_effect = HTTPException(403, "Finish onboarding first")
         self.assertEqual(self.post().status_code, 403)
         self.service.chat.assert_not_called()
         self.resumes.require_account.side_effect = None
-        for body in ({"question": "Hello"}, {"question": "Hello", "jobFamily": "unknown"}):
+        for body in ({"question": "Hello", "reportId": "a" * 32}, {"question": "Hello", "jobFamily": "unknown"}):
             with self.subTest(body=body):
                 result = self.client.post("/copilot/chat", json=body, headers={"Authorization": "Bearer test"})
                 self.assertEqual(result.status_code, 422)

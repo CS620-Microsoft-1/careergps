@@ -336,7 +336,7 @@ test("new conversations preserve legacy messages and drafts without sending old 
 });
 
 test("switching directions or known résumé contexts cancels pending replies and rejects old retries", async () => {
-  for (const next of [secondResume, { ...firstResume, resumeId: secondResume.resumeId },
+  for (const next of [null, secondResume, { ...firstResume, resumeId: secondResume.resumeId },
     { ...firstResume, confirmedAt: "2026-11-14T12:00:00.000Z" }]) {
     const d = deferred();
     let calls = 0;
@@ -358,7 +358,7 @@ test("switching directions or known résumé contexts cancels pending replies an
   }
 });
 
-test("real mode without an account or selected direction retains its draft", async () => {
+test("an unavailable account retains its draft", async () => {
   let calls = 0;
   const { session } = setupChat(async () => { calls++; return chatReply; });
   session.setResumeContext(null, "Sign in to use Copilot.");
@@ -368,6 +368,54 @@ test("real mode without an account or selected direction retains its draft", asy
   assert.equal(session.getSnapshot().messages.length, 0);
   assert.equal(session.getSnapshot().draft, "Hello");
   assert.equal(session.getSnapshot().error, "Sign in to use Copilot.");
+});
+
+test("a general reply can finish while a role loads, and follow-ups use only matching history", async () => {
+  const pending = deferred();
+  const calls: CopilotRequest[] = [];
+  let generalSignal: AbortSignal | undefined;
+  const { session, restore } = setupChat(async (request, signal) => {
+    calls.push(request);
+    if (calls.length === 1) { generalSignal = signal; return pending.promise; }
+    return chatReply;
+  });
+  session.setResumeContext(null);
+  const first = session.send("How can I prepare for a SQL interview?");
+  assert.deepEqual(calls[0], { question: "How can I prepare for a SQL interview?", history: [] });
+  session.setResumeContext(firstResume);
+  assert.equal(generalSignal?.aborted, false);
+  pending.resolve(chatReply);
+  await first;
+  assert.ok(session.getSnapshot().messages.every(m => !m.resumeContext && m.mode === "foundry_chat"));
+  await session.send("What skills are on my résumé?");
+  assert.deepEqual(calls[1].history, []);
+  const reopened = restore();
+  reopened.setResumeContext(null);
+  await reopened.send("Make that a two-week plan.");
+  assert.deepEqual(calls[2], { question: "Make that a two-week plan.", history: [
+    { role: "user", text: calls[0].question }, { role: "assistant", text: chatReply.text },
+  ] });
+  assert.equal(reopened.getSnapshot().storageWarning, null);
+});
+
+test("a returning layout reloads general and role history written by another layout", async () => {
+  const storage = memoryStorage();
+  const create = () => new CopilotSession({ ...createCopilotStorage("user:alice", () => storage), respond: async () => chatReply });
+  const setupPage = create();
+  setupPage.initialize(); setupPage.setResumeContext(null);
+  await setupPage.send("Which role might suit me?");
+  const workspace = create();
+  initialize(workspace);
+  await workspace.send("Summarize my saved résumé.");
+  setupPage.initialize();
+  assert.equal(setupPage.getSnapshot().messages.length, 4);
+  await setupPage.send("How do I use the Action plan?");
+  assert.equal(setupPage.getSnapshot().storageWarning, null);
+  workspace.initialize();
+  assert.equal(workspace.getSnapshot().messages.length, 6);
+  workspace.clear();
+  setupPage.initialize();
+  assert.deepEqual(setupPage.getSnapshot().messages, []);
 });
 
 test("a new conversation needs no saved résumé and never labels its reply as a read", async () => {

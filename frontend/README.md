@@ -222,25 +222,25 @@ plus with the browser's default font size raised to 20px. No page may scroll hor
 
 ## Copilot
 
-Open Copilot in the existing dashboard navigation, using the same CareerGPS login. The dock
+Open Copilot in the setup header or the signed-in workspace navigation. The dock
 retains its layout, one ongoing conversation, account-scoped localStorage history/draft,
 confirmed Clear and restart, cancellation, retry and earlier-message loading.
 
-With the matching backend Agent version, users can ask how to use CareerGPS, request career or
-learning advice, or rewrite supplied text. Questions about the user's saved situation can draw
-on the current direction's confirmed resume and selected skill-gap report. The user performs
-actions such as saving resources or starting an analysis on the corresponding page.
+Once signed in, users can ask how to use CareerGPS, request career or learning advice, or rewrite
+supplied text before choosing a target role or uploading a résumé. In the workspace, questions
+about saved data can draw on the active destination's confirmed résumé and selected skill-gap
+report. The user performs actions such as saving resources or starting an analysis on the corresponding page.
 
 The panel queries authenticated `/copilot/capabilities`. When Copilot is disabled, unconfigured
 or capability loading fails, sending stays unavailable. See [backend setup](../backend/README.md#copilot).
 An enabled Copilot still handles greetings without reading personal data. A missing report
 is explained rather than silently starting an analysis.
 
-Requests include only the question, recent text history, direction and optional displayed
-report ID. A report selector is forwarded only when the visible user, direction and resume
-agree; the backend rechecks all permissions and content freshness. Replies contain text,
-`mode: foundry_chat`, the direction and up to eight bounded backend-generated sources, shown
-through Evidence. No fake data is substituted after an error.
+General chat sends the question and recent general-chat history. Destination-specific chat also
+sends the direction and optional displayed report ID. The browser checks that the visible user,
+direction and résumé match the selected report. The backend verifies ownership and freshness.
+Replies contain text, `mode: foundry_chat`, the direction (null in general chat) and up to eight
+backend-generated sources shown through Evidence.
 
 Account state subscribes to Supabase login changes. An owner change resets the displayed
 account and cancels old pending chat work; same-user token refresh preserves the conversation.
@@ -251,11 +251,10 @@ A backend 401 shows the existing sign-in error; it no longer automatically clear
 Supabase session or redirects. Use the explicit Sign out action when signing in again.
 
 Existing version-1 localStorage keys and old message labels are retained. Only completed new
-chat pairs from the selected resume/direction enter history; old sample/report/receipt replies
-and failed/cancelled questions do not. Direction, resume or displayed-report changes cancel
-pending work. Clear removes only this account's local history; no history is deleted by this
-cleanup. Browser cancellation ignores late replies but cannot stop all work already running
-on the backend. Storage remains local to this browser.
+chat pairs from the same context (general chat or the selected résumé/direction) enter model history.
+Direction, résumé or displayed-report changes cancel a pending destination-specific reply.
+A general reply can finish while the destination loads. Clear removes this account's conversation
+and draft from this browser. The browser ignores late replies after cancellation.
 
 New replies render supported bold spans as escaped React text. Existing historical source
 entries and literal resume-receipt text remain readable; no new Markdown dependency is added.

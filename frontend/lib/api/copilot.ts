@@ -7,7 +7,7 @@ const responseSchema = z.strictObject({
   text: z.string().min(1).max(8000),
   sources: z.array(copilotSourceSchema).max(8),
   mode: z.literal("foundry_chat"),
-  jobFamily: copilotJobFamilySchema,
+  jobFamily: copilotJobFamilySchema.nullable(),
 });
 
 const capabilitiesSchema = z.strictObject({ dataReadsEnabled: z.boolean() });
@@ -33,14 +33,15 @@ export function boundedCopilotRequest(request: CopilotRequest): CopilotRequest {
 export function createCopilotResponder(expectedUserId: string): CopilotResponder {
   return async (request, signal) => {
     if (!expectedUserId) throw new ApiError(409, "Account unavailable", "Sign in before using Copilot.");
-    if (!request.jobFamily) throw new ApiError(409, "No selected direction", "Select a career direction before using Copilot.");
+    if (request.reportId !== undefined && !request.jobFamily) {
+      throw new ApiError(409, "Missing report direction", "Select the report’s career direction before asking about it.");
+    }
     const bounded = boundedCopilotRequest(request);
     const result = await apiPost<unknown>("/copilot/chat", {
-      json: { question: bounded.question, history: bounded.history, jobFamily: request.jobFamily,
-        ...(bounded.reportId ? { reportId: bounded.reportId } : {}) }, signal, timeoutMs: 135000, expectedUserId,
+      json: bounded, signal, timeoutMs: 135000, expectedUserId,
     });
     const reply = responseSchema.parse(result);
-    if (reply.jobFamily !== request.jobFamily) {
+    if (reply.jobFamily !== (bounded.jobFamily ?? null)) {
       throw new Error("Copilot returned a different career direction");
     }
     return reply;

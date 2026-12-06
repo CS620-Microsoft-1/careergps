@@ -47,7 +47,9 @@ def chat(request: CopilotRequest, response: Response, started_at: float = Depend
          reports: ReadOnlyReportSource = Depends(get_readonly_report_source),
          service: FoundryCopilotService = Depends(get_copilot_service)) -> CopilotReply:
     try:
-        resumes.require_account(user.id)
+        # Setup creates the local account row. General chat only needs the verified login.
+        if request.jobFamily is not None:
+            resumes.require_account(user.id)
         response.headers["Cache-Control"] = "no-store"
         return service.chat(request, ChatContext(user_id=user.id, resumes=resumes, reports=reports,
                                                job_family=request.jobFamily),

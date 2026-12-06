@@ -67,7 +67,7 @@ def _report_excerpt(data: dict) -> str:
 
 
 class ReadOnlyTools:
-    def __init__(self, user_id: UUID, job_family: JobFamily,
+    def __init__(self, user_id: UUID, job_family: JobFamily | None,
                  resumes: ReadOnlyResumeSource, reports: ReadOnlyReportSource,
                  *, report_id: str | None = None):
         self.user_id = user_id
@@ -82,6 +82,8 @@ class ReadOnlyTools:
         self._characters = 0
 
     def _resume(self):
+        if self.job_family is None:
+            raise HTTPException(422, "Select a career direction to use a saved résumé or gap report.")
         if self._snapshot is None:
             self._snapshot = self.resumes.get_snapshot(self.user_id, self.job_family)
         return self._snapshot
