@@ -27,6 +27,12 @@ The five main pages share a navigation bar. On smaller screens, **Open menu** re
 - **Switch or add a role.** Select an existing role in the top-bar destination selector, or use **Destinations** → **Select** on its card. The choice changes the active role across the workspace. Switching can be temporarily unavailable while an analysis is in progress. To add an unexplored role, choose **Add a destination** (`/onboarding?step=role`), then **Use my current résumé** or **Upload a new résumé**. Each role uses one résumé version at a time, and several roles can share a version.
 - **Compare roles.** Destinations shows explored roles, their assigned résumés and available matches. Select a card to see its market snapshot, sample size, snapshot date, **Most-asked skills** and **Titles to search for**. These figures describe a saved sample for that role. The snapshot is selected by occupation. Changing the preferred location or Internship/Full-time setting does not filter its posting sample. **Titles to search for** provides search terms to use on job boards. **See your gaps** opens the personal report.
 
+In chat, ask how many job postings CareerGPS has collected, filter by employer, location,
+first-seen date or last recorded status, or compare two saved postings. A saved job analysis
+can supply qualifications, responsibilities and compensation for that posting. For skill
+demand on Destinations, ask for the market snapshot by role. It has its own fixed sample
+and date. Both sources can be queried before choosing a destination.
+
 ## Gaps
 
 - **How the role match is calculated.** The percentage summarizes how much evidence the confirmed résumé shows for skills in the selected role's job-posting sample. Each skill's demand weight is the number of postings that require it or list it as preferred only, divided by the total number of postings in the sample. The match equals `sum(résumé evidence strength × demand weight) / sum(demand weight)`. Both sums cover the same skills. A scored strength of zero contributes zero to the numerator and its full weight to the denominator. Skills awaiting confirmation and skills with zero demand or no usable sample are left out of both sums. If no weight remains, the match is unavailable.

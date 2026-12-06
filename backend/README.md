@@ -1509,6 +1509,8 @@ the total reported by `unittest` includes skipped tests.
 One pinned `orchestrator-chatbot` answers questions about CareerGPS, job searches and learning.
 It uses the bundled product guide for UI steps and the user's supplied context for general advice.
 It can search the public resource catalog, count and group matches, and compare named entries.
+It can also query collected job postings, inspect saved job analyses and compare skill demand
+across the three career directions in the saved market snapshot.
 When a question needs personal saved facts, it can read the confirmed resume and the selected
 skill-gap report. Replies can cite those facts and then suggest a next step. Users run analyses
 and save items through the corresponding product pages.
@@ -1576,6 +1578,20 @@ the requested catalog data, including when the user already has a selected desti
   and verification date come from the catalog. Role skill tags are CareerGPS mappings.
   The provider URL points to the credential's own information.
 
+Two additional public tools work without a selected role:
+
+- `query_job_postings` counts, groups and pages stored public postings, inspects one or
+  compares two. A query uses a read-only transaction with a consistent view of the posting
+  rows and their existing analyses. Company, location, working arrangement, recorded status
+  and first-seen time are posting filters. Role, seniority and qualifications come from saved
+  analyses. Detail and comparison reads include up to 8,000 characters of the uniquely
+  matched posting's recorded description, with a truncation flag. Chat can cite duties and
+  requirements stated there even when a saved analysis is missing or outdated. Posting
+  counts include open and closed records unless a status is requested.
+- `query_market_snapshot` ranks and compares tracked skills using the same fixed role samples
+  as Destinations. Each percentage uses its own role's sample size. The result carries
+  snapshot provenance and coverage limits. The snapshot has no verified posting date window.
+
 The resume tool projects only requested technical skills, education, work/research experience
 and projects. Gaps supplies the selected report ID. Copilot reads the same `skill_gap_runs.report`
 after checking the authenticated owner, direction, current resume ID and confirmed content.
@@ -1584,7 +1600,7 @@ returns an explicit status. Summaries retain the saved scores, completion time, 
 uncertainty. The report read includes the same overall `match.score` used by Gaps when available.
 The guide explains its demand-weighted average and how unscored skills are excluded.
 
-Each catalog query, resolved course, certification or selected report has one citation. A résumé read can
+Each public query, resolved course, certification or selected report has one citation. A résumé read can
 cite up to five sections. With two reads per turn, the maximum is six distinct source IDs.
 Full report data is preserved; only the displayed
 excerpt is bounded. Unknown, duplicate and missing citations are rejected. The frontend
@@ -1614,7 +1630,9 @@ migrated or deleted during cleanup.
 Main chooses whether to read. Greetings and supplied-text rewriting normally need one model
 request and no tool. A data answer normally needs two requests to the same Agent. A turn
 allows two reads and three responses; the last disables tools. Identical reads reuse their
-result. There are no automatic retries, parallel tool execution, specialists or write tools.
+result. Within that same budget the model can correct a rejected posting query before any
+database read takes place. SDK retries are disabled. There is no parallel tool execution,
+specialist delegation or write tool.
 The 60-second default shared deadline, 30-second per-response cap and 2,500-token output cap
 are retained. Answers are not artificially shortened. Stateless requests use `store=False`
 and replay encrypted reasoning/tool items; this is not a cloud-retention policy guarantee.

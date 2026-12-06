@@ -6,6 +6,10 @@ The setup header and workspace navigation both offer **Copilot**. Signed-in user
 career and learning questions before choosing a destination. They can search, filter, count,
 group and compare public catalog entries across campus courses, online courses, certifications,
 projects and student organizations. A school and course code identify a single campus course.
+They can also query collected job postings and their saved analyses, or compare skill demand
+in the fixed public market snapshot. The backend readers for these sources are
+[job postings](../backend/app/services/copilot/job_postings.py) and
+[market demand](../backend/app/services/copilot/market_snapshot.py).
 The backend supplies this availability on each turn. Saved résumé and report questions use the active destination in the workspace.
 
 | Guide section | Implementation references |

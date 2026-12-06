@@ -74,7 +74,7 @@ class ReadOnlyDatabaseSource:
         self.session_factory = session_factory
 
     @contextmanager
-    def _session(self) -> Iterator[Session]:
+    def _session(self, *, repeatable: bool = False) -> Iterator[Session]:
         # A fresh session never carries pending changes from an account-edit request.
         with self.session_factory() as session, session.no_autoflush:
             connection = None
@@ -84,7 +84,11 @@ class ReadOnlyDatabaseSource:
             try:
                 connection = session.connection()
                 if connection.dialect.name == "postgresql":
-                    connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                    # A posting count, page and its saved analyses must see the same ingestion state.
+                    if repeatable:
+                        connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                    else:
+                        connection.exec_driver_sql("SET TRANSACTION READ ONLY")
                 elif connection.dialect.name != "sqlite":
                     # SQLite is only supported for isolated offline test fixtures.
                     raise CopilotReadOnlyError("This database does not support Copilot read sessions.")

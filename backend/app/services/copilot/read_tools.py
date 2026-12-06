@@ -1,4 +1,4 @@
-"""Read-only personal and catalog tools exposed to the single Copilot Agent."""
+"""Public and personal read tools exposed to the single Copilot Agent."""
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -12,19 +12,35 @@ from app.schemas.copilot import (
     SchoolCourseReadArguments,
 )
 from app.schemas.skill_gap_web import JobFamily
+from app.schemas.copilot_jobs import JobPostingQuery, MarketSnapshotQuery
 from app.services.copilot.catalog_query import query_catalog
 from app.services.copilot.certifications import lookup_certification
+from app.services.copilot.job_postings import query_job_postings
+from app.services.copilot.market_snapshot import query_market_snapshot
 from app.services.copilot.online_courses import lookup_online_course
 from app.services.copilot.readonly import ReadOnlyResumeSource
 from app.services.copilot.reports import ReadOnlyReportSource
 from app.services.copilot.school_courses import lookup_school_course
 
 MAX_TOOL_CHARACTERS = 80_000
-PUBLIC_CATALOG_TOOLS = {"get_certification", "get_online_course", "get_school_course", "query_public_catalog"}
+PUBLIC_READ_TOOLS = {"get_certification", "get_online_course", "get_school_course", "query_public_catalog",
+                     "query_job_postings", "query_market_snapshot"}
 
 
 class ToolContractError(ValueError):
     pass
+
+
+class JobArgumentsError(ToolContractError):
+    """Schema diagnostics for a rejected posting query; never include the supplied values."""
+
+    def __init__(self, error: ValidationError):
+        super().__init__("Invalid arguments for the public job posting query.")
+        self.issues = []
+        for issue in error.errors(include_context=False, include_input=False, include_url=False)[:4]:
+            location = issue["loc"]
+            field = location[0] if location and location[0] in JobPostingQuery.model_fields else "arguments"
+            self.issues.append({"field": field, "type": issue["type"]})
 
 
 def tool_definitions(export_schema) -> list[dict]:
@@ -59,6 +75,17 @@ def tool_definitions(export_schema) -> list[dict]:
                         "Look up named projects or student organizations using list with query. "
                         "Carry applicable filters forward for follow-ups. Use null or [] for unused filters.",
          "parameters": export_schema(PublicCatalogQuery)},
+        {"type": "function", "name": "query_job_postings", "strict": True,
+         "description": "Query CareerGPS's stored public postings and already saved analyses. "
+                        "Count (including analysis coverage), list, group, or inspect one or compare two postings. "
+                        "Use an ID, exact source URL, exact title, or Company | Title for detail/compare. "
+                        "Use null or [] for unused filters. Omit a role/status filter for dataset-wide counts.",
+         "parameters": export_schema(JobPostingQuery)},
+        {"type": "function", "name": "query_market_snapshot", "strict": True,
+         "description": "Read the fixed role-level skill demand snapshot used on Destinations. "
+                        "Rank skills or compare their counts and shares across roles. It has no posting-level "
+                        "records or location/date filters. Use query_job_postings for the collected job database.",
+         "parameters": export_schema(MarketSnapshotQuery)},
     ]
 
 
@@ -95,6 +122,32 @@ def _report_excerpt(data: dict) -> str:
                     for key in ("resume_evidence_strength", "skill_gap", "priority")),
                   skill.get("calculation_state", "not recorded")]
         lines.append(" | ".join(str(value) for value in values))
+    return "\n".join(lines)
+
+
+def _job_evidence(data: dict) -> dict:
+    # Put both source listings before their long analysis sections in the evidence drawer.
+    if "items" not in data:
+        return data
+    references = []
+    for item in data["items"]:
+        record = item.get("record")
+        if record:
+            references.append({key: record.get(key) for key in
+                               ("id", "company", "title", "url", "last_seen_at", "analysis_status", "analyzed_at")})
+    return {"source_postings": references, **data}
+
+
+def _market_evidence(data: dict) -> str:
+    lines = [f"CareerGPS market snapshot · {data['snapshot_generated_at']}",
+             f"{data['numerator_definition']} / {data['denominator_definition']}"]
+    for role in data["roles"]:
+        values = [f"{row['skill_name']}: {row['numerator']}/{role['sample_size']} ({row['percent']}%)"
+                  for row in role["skills"]]
+        if role["untracked_skills"]:
+            values.append("Not tracked: " + ", ".join(role["untracked_skills"]))
+        lines.append(f"{role['role_name']} ({role['sample_size']} postings): " + ", ".join(values))
+    lines.extend(data["coverage_limitations"])
     return "\n".join(lines)
 
 
@@ -135,17 +188,23 @@ class ReadOnlyTools:
                      "get_certification": CatalogReadArguments,
                      "get_online_course": CatalogReadArguments,
                      "get_school_course": SchoolCourseReadArguments,
-                     "query_public_catalog": PublicCatalogQuery}.get(name)
+                     "query_public_catalog": PublicCatalogQuery,
+                     "query_job_postings": JobPostingQuery,
+                     "query_market_snapshot": MarketSnapshotQuery}.get(name)
             if model is None:
                 raise ValueError("Unregistered tool")
             parsed = model.model_validate(arguments)
-        except (TypeError, ValueError, ValidationError):
+        except ValidationError as error:
+            if name == "query_job_postings":
+                raise JobArgumentsError(error) from None
+            raise ToolContractError("Copilot requested an invalid read operation.") from None
+        except (TypeError, ValueError):
             raise ToolContractError("Copilot requested an invalid read operation.") from None
         return parsed
 
     def execute(self, name: str, raw_arguments: str) -> dict:
         parsed = self.validate_call(name, raw_arguments)
-        key = (name, json.dumps(parsed.model_dump(), sort_keys=True))
+        key = (name, json.dumps(parsed.model_dump(mode="json"), sort_keys=True))
         if key in self._cache:
             return deepcopy(self._cache[key])
         if self.executions >= 2:
@@ -169,13 +228,23 @@ class ReadOnlyTools:
                 # The complete saved report still reaches the model unchanged in data.
                 sources = [self._source(f"report:{data['run_id']}:summary", "Saved skill-gap report",
                                        _report_excerpt(data))]
-            elif name == "query_public_catalog":
-                data = query_catalog(parsed)
+            elif name in {"query_public_catalog", "query_job_postings", "query_market_snapshot"}:
+                if name == "query_job_postings":
+                    data = query_job_postings(parsed)
+                    label, prefix = f"CareerGPS job postings · {parsed.operation}", "job-postings"
+                    evidence = _job_evidence(data)
+                elif name == "query_market_snapshot":
+                    data = query_market_snapshot(parsed)
+                    label, prefix = f"CareerGPS market snapshot · {parsed.metric}", "market-snapshot"
+                    evidence = _market_evidence(data)
+                else:
+                    data = query_catalog(parsed)
+                    label, prefix = f"CareerGPS public catalog · {parsed.operation}", "catalog-query"
+                    evidence = data
+                    if parsed.school:
+                        label += f" · {parsed.school}"
                 digest = sha256(json.dumps(data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-                label = f"CareerGPS public catalog · {parsed.operation}"
-                if parsed.school:
-                    label += f" · {parsed.school}"
-                sources = [self._source(f"catalog-query:{digest}", label, data)]
+                sources = [self._source(f"{prefix}:{digest}", label, evidence)]
             else:
                 if name == "get_school_course":
                     data = lookup_school_course(parsed.school, parsed.course_code)
@@ -209,7 +278,7 @@ class ReadOnlyTools:
             for source in sources:
                 self.sources[source["id"]] = CopilotSource.model_validate(source)
         except HTTPException as error:
-            status = "not_found" if name in PUBLIC_CATALOG_TOOLS and error.status_code == 404 else "unavailable"
+            status = "not_found" if name in PUBLIC_READ_TOOLS and error.status_code == 404 else "unavailable"
             result = {"status": status, "status_code": error.status_code,
                       "message": error.detail if isinstance(error.detail, str) else "The saved data is unavailable."}
         self._cache[key] = deepcopy(result)

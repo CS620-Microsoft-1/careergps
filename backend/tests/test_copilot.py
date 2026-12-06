@@ -19,6 +19,7 @@ from app.api.routes.copilot import get_copilot_service, get_readonly_resume_sour
 from app.core.config import BACKEND_ROOT, CopilotSettings
 from app.core.security import AuthenticatedUser, AuthError
 from app.schemas.copilot import ReadOnlyAgentAnswer, CopilotReply, CopilotRequest
+from app.schemas.copilot_jobs import JobPostingQuery
 from app.services.copilot.agent import (
     ChatContext, CopilotError, FoundryCopilotService, agent_definition,
     matches_contract,
@@ -50,11 +51,23 @@ def chat_settings(**changes):
 
 
 class CopilotConfigurationTests(unittest.TestCase):
+    def test_job_detail_accepts_title_as_the_single_selector_and_retains_filters(self):
+        title = "Senior Software Engineer, Build Platform"
+        for company in (None, "Roblox"):
+            with self.subTest(company=company):
+                query = JobPostingQuery(operation="detail", title=title, company=company, status="open", items=[])
+                self.assertEqual((query.items, query.title, query.company, query.status), ([title], title, company, "open"))
+        specified = JobPostingQuery(operation="detail", title=title, items=["https://example.test/jobs/2"])
+        self.assertEqual(specified.items, ["https://example.test/jobs/2"])
+        for args in ({"operation": "detail", "company": "Roblox"}, {"operation": "compare", "title": title}):
+            with self.subTest(args=args), self.assertRaises(ValidationError):
+                JobPostingQuery(**args)
+
     def test_main_contract_drift_is_detected(self):
         definition = agent_definition("fixture-model")
         self.assertEqual([tool["name"] for tool in definition["tools"]],
                          ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course",
-                          "get_school_course", "query_public_catalog"])
+                          "get_school_course", "query_public_catalog", "query_job_postings", "query_market_snapshot"])
         self.assertTrue(matches_contract(definition))
         for key, replacement in (
             ("tools", [{"type": "function", "name": "unregistered"}]),
@@ -65,13 +78,16 @@ class CopilotConfigurationTests(unittest.TestCase):
                 changed[key] = replacement
                 self.assertFalse(matches_contract(changed))
 
-    def test_foundry_catalog_schema_requires_all_filter_keys(self):
-        tools = agent_definition("fixture-model")["tools"]
-        schema = next(tool["parameters"] for tool in tools if tool["name"] == "query_public_catalog")
-        self.assertEqual(set(schema["required"]), set(schema["properties"]))
-        self.assertFalse(schema["additionalProperties"])
-        self.assertNotIn('"default":', json.dumps(schema))
-        self.assertIn({"type": "null"}, schema["properties"]["role"]["anyOf"])
+    def test_public_query_contracts_use_foundry_strict_filter_schema(self):
+        tools = {tool["name"]: tool for tool in agent_definition("fixture-model")["tools"]}
+        for name in ("query_public_catalog", "query_job_postings", "query_market_snapshot"):
+            with self.subTest(name=name):
+                schema = tools[name]["parameters"]
+                self.assertEqual(set(schema["required"]), set(schema["properties"]))
+                self.assertFalse(schema["additionalProperties"])
+                self.assertNotIn('"default":', json.dumps(schema))
+                self.assertNotIn('"format":', json.dumps(schema))
+        self.assertIn({"type": "null"}, tools["query_public_catalog"]["parameters"]["properties"]["role"]["anyOf"])
 
     def test_cloud_schema_omits_unsupported_lengths_but_local_limits_remain(self):
         forbidden = {"minLength", "maxLength", "minItems", "maxItems"}
@@ -128,7 +144,7 @@ class CopilotConfigurationTests(unittest.TestCase):
         self.assertEqual(preview[0]["name"], MAIN_REFERENCE["name"])
         self.assertEqual([tool["name"] for tool in preview[0]["definition"]["tools"]],
                          ["get_confirmed_resume", "get_skill_gap_report", "get_certification", "get_online_course",
-                          "get_school_course", "query_public_catalog"])
+                          "get_school_course", "query_public_catalog", "query_job_postings", "query_market_snapshot"])
         self.assertEqual(preview[0]["definition"]["model"], "fixture-model")
         guide = (BACKEND_ROOT / "app/prompts/copilot/ProductGuide.md").read_text(encoding="utf-8").strip()
         self.assertTrue(guide)

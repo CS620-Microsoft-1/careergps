@@ -136,8 +136,9 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 unavailable = set(payload["capabilities"]["unavailable"])
                 self.assertTrue({"product_help", "career_guidance", "learning_guidance",
                                  "advice_from_saved_data", "certification_lookup", "online_course_lookup",
-                                 "public_catalog_query"} <= enabled)
-                self.assertTrue({"job_postings_read", "saved_plan_read", "writes",
+                                 "public_catalog_query", "job_postings_read", "saved_job_analysis_read",
+                                 "market_snapshot_read"} <= enabled)
+                self.assertTrue({"saved_plan_read", "writes",
                                  "other_agents", "new_analysis"} <= unavailable)
                 self.assertNotIn("recommendations", unavailable)
                 self.assertEqual(reply.text, answer)
@@ -272,6 +273,95 @@ class ReadOnlyConversationTests(unittest.TestCase):
                 self.assertIn('"total":', reply.sources[0].excerpt)
         self.resumes.get_snapshot.assert_not_called()
         self.reports.get_report.assert_not_called()
+
+    def test_public_job_and_market_reads_work_without_a_resume_and_return_evidence(self):
+        counts = {"scope": "stored public postings", "total": 9, "analysis_coverage": {
+            "matched": {"postings": 9, "with_saved_analysis": 4}}}
+        queries = [
+            ("query_job_postings", {"operation": "count", "first_seen_from": "2026-10-05"}, "with_saved_analysis"),
+            ("query_market_snapshot", {"roles": ["data_analyst", "ai_engineer"], "skills": ["SQL"]}, "113/174"),
+        ]
+        for name, args, evidence in queries:
+            for role in (None, FAMILY):
+                with self.subTest(tool=name, role=role), patch(
+                        "app.services.copilot.read_tools.query_job_postings", return_value=counts):
+                    self.tools = ReadOnlyTools(USER, role, self.resumes, self.reports)
+
+                    def respond(*, input, **kwargs):
+                        if input[-1]["type"] != "function_call_output":
+                            return response(function(name, args))
+                        output = json.loads(input[-1]["output"])
+                        self.assertEqual(output["status"], "ok")
+                        return response(answer={"text": "Recorded results.", "source_ids": [output["sources"][0]["id"]]})
+
+                    self.client.responses.create.side_effect = respond
+                    current = request(question="Compare stored job market figures.", jobFamily=role)
+                    with patch("app.services.copilot.agent.monotonic", return_value=0):
+                        reply = run_readonly_conversation(self.client, REFERENCE, current, self.tools, deadline=60)
+                    self.assertEqual(len(reply.sources), 1)
+                    self.assertIn(evidence, reply.sources[0].excerpt)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_job_followup_can_correct_parameters_and_use_the_collected_description(self):
+        self.tools = ReadOnlyTools(USER, None, self.resumes, self.reports)
+        history = [{"role": "assistant", "text": "The Build Engineer posting is at Sample Company."}]
+        current = request(question="What skills does it require?", history=history, jobFamily=None)
+        record = {"title": "Build Engineer", "company": "Sample Company", "url": "https://example.test/jobs/1",
+                  "analysis_status": "missing", "source_description": {"text": "Requires Go.", "truncated": False}}
+        data = {"items": [{"status": "matched", "record": record}]}
+
+        def respond(*, input, tool_choice, **kwargs):
+            if input[-1]["type"] != "function_call_output":
+                return response(function("query_job_postings", {"operation": "detail", "items": []}))
+            result = json.loads(input[-1]["output"])
+            if result["status"] == "invalid_arguments":
+                self.assertNotIn("sources", result)
+                return response(function("query_job_postings", {"operation": "detail", "company": "Sample Company",
+                    "title": "Build Engineer", "items": []}, call_id="corrected"))
+            self.assertEqual(result["data"]["items"][0]["record"]["source_description"]["text"], "Requires Go.")
+            self.assertEqual(tool_choice, "none")
+            return response(answer={"text": "The collected posting requires Go.",
+                                    "source_ids": [result["sources"][0]["id"]]})
+
+        self.client.responses.create.side_effect = respond
+        with (
+            patch("app.services.copilot.read_tools.query_job_postings", return_value=data) as reader,
+            patch("app.services.copilot.agent.monotonic", return_value=0),
+        ):
+            reply = run_readonly_conversation(self.client, REFERENCE, current, self.tools, deadline=60)
+        reader.assert_called_once()
+        self.assertEqual(reader.call_args.args[0].items, ["Build Engineer"])
+        self.assertIn("Requires Go.", reply.sources[0].excerpt)
+        self.assertEqual(self.client.responses.create.call_count, 3)
+        self.resumes.get_snapshot.assert_not_called()
+        self.reports.get_report.assert_not_called()
+
+    def test_invalid_posting_queries_can_end_in_clarification_without_reads_or_sensitive_logs(self):
+        with (
+            self.assertLogs("app.services.copilot.agent", level="WARNING") as captured,
+            patch("app.services.copilot.read_tools.query_job_postings") as reader,
+        ):
+            reply = self.run_chat(
+                response(function("query_job_postings", {"operation": "detail", "items": []})),
+                response(function("query_job_postings", {"operation": "detail", "PRIVATE_KEY": "PRIVATE_VALUE"},
+                                  call_id="still-invalid")),
+                response(answer={"text": "Which listing did you mean?", "source_ids": []}))
+        reader.assert_not_called()
+        self.assertFalse(reply.sources)
+        self.assertEqual(self.tools.executions, 0)
+        self.assertNotIn("PRIVATE_", str(captured.output))
+        self.assertEqual(self.client.responses.create.call_args.kwargs["tool_choice"], "none")
+
+    def test_invalid_job_queries_never_execute_a_read(self):
+        with patch("app.services.copilot.read_tools.query_job_postings") as query:
+            for args in ({"operation": "count", "user_id": str(USER)}, {"operation": "start_analysis"},
+                         {"operation": "count", "days": 3, "first_seen_to": "2026-01-01"},
+                         {"operation": "count", "first_seen_from": "2026-10-01", "first_seen_to": "2026-09-01"},
+                         {"operation": "compare", "items": ["one"]}, {"operation": "group", "group_by": "resume"}):
+                with self.subTest(args=args), self.assertRaises(ToolContractError):
+                    self.tools.execute("query_job_postings", json.dumps(args))
+            query.assert_not_called()
 
     def test_public_catalog_invalid_filters_cannot_read_data(self):
         with patch("app.services.copilot.read_tools.query_catalog") as query:
