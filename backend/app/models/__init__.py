@@ -13,6 +13,7 @@ from app.models.job_posting_analysis import (
     JobAnalysisResponsibility,
     JobPostingAnalysis,
 )
+from app.models.market_demand import MarketDemandRecord
 from app.models.plan_item import PlanItemRecord
 from app.models.resume import (
     Resume,
@@ -41,6 +42,7 @@ __all__ = [
     "JobAnalysisExclusion",
     "IngestRun",
     "JobPosting",
+    "MarketDemandRecord",
     "PlanItemRecord",
     "Resume",
     "ResumeAchievement",

@@ -1,7 +1,8 @@
 name: Ingest job postings
 
 # Weekly refresh of the boards in backend/data/companies.yaml into the shared database, then
-# job-description analysis of the newest new or changed postings (up to 50 per role per run).
+# job-description analysis of the newest new or changed postings (up to 50 per role per run), then a
+# new market demand snapshot from the newest analyses (what students' skill gaps are scored against).
 # Scheduled runs use the default branch (dev).
 on:
   schedule:
@@ -83,3 +84,32 @@ jobs:
 
       # At most 50 Agent calls per role (150 in all) per run.
       - run: python -m scripts.job_posting_analysis_worker --sample --per-role 50 --concurrency 6
+
+  # Also after an analysis run with errors: the snapshot uses whatever analyses exist.
+  snapshot:
+    needs: [ingest, analyze]
+    if: ${{ !cancelled() && needs.ingest.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - run: python -m pip install -r requirements.txt
+
+      - name: Write .env
+        env:
+          BACKEND_ENV: ${{ secrets.BACKEND_ENV }}
+        run: |
+          test -n "$BACKEND_ENV" || { echo "BACKEND_ENV secret is missing"; exit 1; }
+          printf '%s\n' "$BACKEND_ENV" > .env
+
+      - run: python -m scripts.build_demand_snapshot

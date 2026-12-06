@@ -8,3 +8,8 @@ catalog_store.use_source(catalog_store.FileCatalogSource())
 from app.services import agent_calls  # noqa: E402
 
 agent_calls.use_sink(agent_calls.MemorySink())
+
+# Unit tests score against the shipped demand snapshot, never a database one.
+from app.services.skill_gaps import market  # noqa: E402
+
+market.use_files()

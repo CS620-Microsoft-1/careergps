@@ -30,6 +30,7 @@ from .entry_level_report import (
 from .response import RESPONSE_PROCESSING_VERSION, calculate_web_report
 from .transport import SkillGapConfigurationError
 from .assets import ASSET_ROOT
+from .market import current_market
 from .input import prepare
 from .core_cards import CoreSkillCards
 from .branch_cache import BRANCH_CACHE_VERSION, BranchCache
@@ -136,7 +137,6 @@ class SkillGapRunManager:
         self._cancelled: dict[str, str] = {}
         self._keys: dict[str, str] = {}
         self.catalog = load(ASSET_ROOT / "core_catalog.json")
-        self.market = load(ASSET_ROOT / "market_snapshot.json")
         self.core_cards = CoreSkillCards(self.catalog)
         cache = EntryLevelBranchCache if self._entry_level else BranchCache
         self.branch_cache = cache(self.directory / "_branch_cache")
@@ -147,8 +147,10 @@ class SkillGapRunManager:
         self._response_processing = ENTRY_LEVEL_PROCESSING if self._entry_level else RESPONSE_PROCESSING_VERSION
         fingerprint = {"response_processing": self._response_processing,
             "core_cards": self.core_cards.signature(), "web_instructions": self.instructions_sha256,
+            # The market snapshot is left out: it changes weekly and doesn't change what the Agents
+            # extract, so a new one must not invalidate saved runs. Each run records its fingerprint.
             "v12_assets": {name: hashlib.sha256((ASSET_ROOT / name).read_bytes()).hexdigest()
-                for name in ("core_catalog.json", "market_snapshot.json", "scoring_policy.json", "response-format.json")},
+                for name in ("core_catalog.json", "scoring_policy.json", "response-format.json")},
             "extraction_strategy": "skill_groups", "branch_configuration": self.branch_signature,
             "partition_policy": self._partition_policy, "selection_policy": self._selection_policy,
             "branch_cache_version": BRANCH_CACHE_VERSION}
@@ -157,6 +159,11 @@ class SkillGapRunManager:
         if self._entry_level:
             self._entry_signatures = {family: self._entry_configuration(family) for family in self.catalog["families"]}
         self._recover()
+
+    @property
+    def market(self) -> dict:
+        """The newest weekly demand snapshot (no restart needed); runs record its fingerprint."""
+        return current_market()[0]
 
     def _entry_configuration(self, family: JobFamily) -> dict:
         return {**entry_level_transport.configuration_signature(self.settings, family),

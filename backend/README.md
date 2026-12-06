@@ -794,15 +794,24 @@ then `python -m scripts.job_posting_analysis_worker --sample`, which:
 
 1. Reads focus-title postings first seen in the last 90 days (`--window-days`).
 2. Skips postings already analyzed at their current text, and failures whose text is unchanged.
-   Postings analyzed at an older text are re-analyzed first.
+   Postings analyzed at an older text are re-analyzed with leftover budget (step 4).
 3. Records postings with the same lowercased title and description as one already analyzed (or
    chosen) as `duplicate` instead of analyzing them.
-4. Gives each role a budget of 50 analyses per run (`--per-role`): changed postings first, then new
-   ones one company at a time, newest first. Agent cost is at most 150 calls a week however large
+4. Gives each role a budget of 50 analyses per run (`--per-role`): new postings first, one company
+   at a time, newest first; leftover budget re-analyzes postings whose text changed. Agent cost is at most 150 calls a week however large
    the ingest grows, and every run adds the newest postings; demand statistics should use the
    most recent analyses per role (about 400 per role keeps a percentage within ±5 points).
 5. Analyzes the chosen postings `--concurrency` at a time (default 6), at most `--max-jobs` per run,
    and records one `job_analysis.ran` audit row with the counts.
+
+A last workflow job, `python -m scripts.build_demand_snapshot`, recounts skill demand from up to 400
+analyzed postings per role (companies taking turns, newest first) with the same frozen rules that
+made `market_snapshot.json` (`scripts/demand_snapshot.replay`), and saves it to
+`market_demand_snapshots` when the sample changed. The API serves the newest snapshot within five
+minutes (`app/services/skill_gaps/market.py`) and falls back to the shipped files while the table is
+empty or unreachable. Each skill-gap run records the snapshot it was scored with
+(`demand_snapshot_fingerprint`); a new snapshot does not invalidate saved runs. `--dry-run` prints
+the sample and the biggest changes without saving.
 
 The workflow signs in to Azure as `id-careergps-api` (the identity with Foundry User), and needs
 `JOB_ANALYSIS_PROJECT_ENDPOINT` in the `BACKEND_ENV` secret.
