@@ -464,7 +464,9 @@ python -m scripts.sync_github_projects --source cool_coders --dry-run
 Skills are assigned by keyword rules in `app/services/github_projects.py`, and a project is
 only offered for a role when its own name or description names a skill specific to that role.
 The agent sees at most 25 candidates per request, the ones that cover the most
-high-priority gaps.
+high-priority gaps. For skill-gap analysis recommendations, it receives project IDs,
+mapped CareerGPS skill IDs, and estimated hours. The Resources page uses the catalog
+for project titles, descriptions, and links.
 
 **Re-syncing.** The app only reads the committed snapshot; GitHub is contacted only when
 someone runs the script. Re-sync on a branch and open a PR, so the change to

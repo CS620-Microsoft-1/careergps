@@ -48,6 +48,29 @@ class CoverageTest(unittest.TestCase):
             self.assertIsNotNone(empty["no_match_reason"])
             self.assertEqual(client.responses.create.call_count, 1)
 
+    def test_github_project_is_recommended_from_mapped_skill_ids(self):
+        project = {
+            "id": "gh_aiml_example",
+            "career_path": "AI/ML Engineering",
+            "title": "Imported project",
+            "description": "Text from an upstream README",
+            "supported_skill_ids": ["rag"],
+            "estimated_hours": 20,
+        }
+        gaps = [{"skill_id": "rag", "skill_name": "RAG", "definition": "Retrieval-augmented generation"}]
+        choices = [{"project_id": project["id"], "addressed_gaps": ["RAG"],
+                    "why_recommended": "Matches the gap", "prerequisites_to_check": []}]
+        with patch("app.services.resources_agent.load_projects", return_value=(project,)), agent_returning(choices) as client:
+            result = recommend_projects("AI/ML Engineering", [], ["RAG"], 20, gaps)
+        payload = json.loads(client.responses.create.call_args.kwargs["input"][0]["content"])
+        self.assertEqual(gaps, payload["verified_skill_gaps"])
+        self.assertEqual(
+            [{"id": project["id"], "supported_skill_ids": ["rag"], "estimated_hours": 20}],
+            payload["candidate_projects"],
+        )
+        self.assertEqual(["rag"], result["recommendations"][0]["addressed_skill_ids"])
+        self.assertEqual(project, result["recommendations"][0]["project"])
+
     def test_agent_picks_that_all_miss_the_verified_gaps_are_a_failure(self):
         gaps = [{"skill_id": "general_programming", "skill_name": "General programming", "definition": "Non-Python languages"},
                 {"skill_id": "python", "skill_name": "Python development", "definition": "Python programming"}]
