@@ -16,6 +16,7 @@ import {
   skillLabel,
 } from "@/components/career/route-parts";
 import { usePlan } from "@/components/plan/plan-provider";
+import { RoadmapExportButton } from "@/components/plan/roadmap-export-button";
 import { SuggestedPlan } from "@/components/plan/suggested-plan";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +54,7 @@ export function PlanView() {
           ))}
         </div>
         <Button asChild variant="outline" size="lg"><Link href="/resources"><Plus data-icon="inline-start" />Add resources</Link></Button>
+        <RoadmapExportButton key={`${family}:${run?.id ?? ""}`} />
         {canSuggest && <Button variant="outline" size="lg" aria-expanded={suggesting} onClick={() => setSuggesting(true)}>
           <Route data-icon="inline-start" />Suggest a plan
         </Button>}
