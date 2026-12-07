@@ -1,7 +1,7 @@
 """Create market_demand_snapshots: skill demand per role, computed weekly from the job analysis tables.
 
 Revision ID: b6a6dbe64b1f
-Revises: 4a1fbcaf4472
+Revises: a65a2b46862d
 
 One row per computed snapshot (scripts/build_demand_snapshot.py); the API reads the newest one and
 falls back to the shipped market_snapshot.json while the table is empty.
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 revision = "b6a6dbe64b1f"
-down_revision = "4a1fbcaf4472"
+down_revision = "a65a2b46862d"
 branch_labels = None
 depends_on = None
 
