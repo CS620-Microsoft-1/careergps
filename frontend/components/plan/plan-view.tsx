@@ -27,6 +27,9 @@ import {
 import { orderPlan, rankGaps, type OrderedPlan, type PlanStep } from "@/lib/career";
 import { cn } from "@/lib/utils";
 
+/** How many of the biggest gaps the default suggested plan uses (backend: certifications/ranking.py MAX_GAPS). */
+const TOP_GAPS = 8;
+
 /** Steps moving to their new place. Strong ease-in-out: this is movement on screen, not an entrance. */
 const STEP_MOVE = { duration: 0.28, ease: [0.77, 0, 0.175, 1] } as const;
 
@@ -45,6 +48,11 @@ export function PlanView() {
     && run.resume_id === snapshot.resume_id && run.user_id === snapshot.user_id;
   const report = run?.status === "completed" ? run.report : null;
   const gaps = report ? rankGaps(report).map((gap) => gap.skill_id) : [];
+  // Fewer gaps than the default plan's top TOP_GAPS: it covers them all, so the menu says so.
+  const hasGaps = gaps.length > 0;
+  const fewGaps = gaps.length < TOP_GAPS;
+  // With one gap, choosing would give the same plan as the default.
+  const canChoose = gaps.length > 1;
   const ordered = orderPlan(plan.items, plan.resources, gaps);
   const total = ordered.done.length + ordered.ahead.length + ordered.alongside.length;
   const next = ordered.ahead[0] ?? null;
@@ -66,7 +74,7 @@ export function PlanView() {
         <RoadmapExportButton key={`${family}:${run?.id ?? ""}`} />
         {planReady && <div className="grid gap-1.5">
           <DropdownMenu>
-            <DropdownMenuTrigger asChild disabled={!canSuggest}>
+            <DropdownMenuTrigger asChild disabled={!canSuggest || !hasGaps}>
               <Button variant="outline" size="lg">
                 <Route data-icon="inline-start" />Suggest a plan<ChevronDown data-icon="inline-end" />
               </Button>
@@ -75,20 +83,23 @@ export function PlanView() {
               <DropdownMenuItem onSelect={() => setSuggesting("top")}>
                 <Route aria-hidden />
                 <span className="grid">
-                  <span className="font-bold">Your top 8 gaps</span>
-                  <span className="text-sm text-muted-foreground">A plan for your biggest gaps</span>
+                  <span className="font-bold">{fewGaps ? `All your gaps (${gaps.length})` : `Your top ${TOP_GAPS} gaps`}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {fewGaps ? "A plan for every gap you have" : "A plan for your biggest gaps"}
+                  </span>
                 </span>
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setSuggesting("choose")}>
+              {canChoose && <DropdownMenuItem onSelect={() => setSuggesting("choose")}>
                 <ListChecks aria-hidden />
                 <span className="grid">
                   <span className="font-bold">Choose your gaps</span>
-                  <span className="text-sm text-muted-foreground">Pick up to 8 to focus on</span>
+                  <span className="text-sm text-muted-foreground">Pick the ones to focus on</span>
                 </span>
-              </DropdownMenuItem>
+              </DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
-          {!canSuggest && <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>}
+          {!canSuggest ? <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>
+            : !hasGaps && <p className="text-xs/5 text-muted-foreground">No gaps to plan for</p>}
         </div>}
       </div>} />
 
@@ -107,12 +118,14 @@ export function PlanView() {
         <h2 className="text-section">Your plan is empty</h2>
         <p className="max-w-md text-muted-foreground">Save a few courses, projects or clubs that close your gaps. We’ll order them so the biggest gap comes first.</p>
         <Button asChild size="lg" className="mt-2"><Link href={gaps[0] ? `/resources?gap=${gaps[0]}` : "/resources"}>Browse resources<ArrowRight data-icon="inline-end" /></Link></Button>
-        {canSuggest && !suggesting && <p className="text-sm text-muted-foreground">
+        {canSuggest && hasGaps && !suggesting && <p className="text-sm text-muted-foreground">
           <button type="button" onClick={() => setSuggesting("top")}
             className="min-h-9 underline underline-offset-4 hover:text-foreground">or let us suggest a plan</button>
-          {", "}
-          <button type="button" onClick={() => setSuggesting("choose")}
-            className="min-h-9 underline underline-offset-4 hover:text-foreground">or choose the gaps to plan for</button>
+          {canChoose && <>
+            {", "}
+            <button type="button" onClick={() => setSuggesting("choose")}
+              className="min-h-9 underline underline-offset-4 hover:text-foreground">or choose the gaps to plan for</button>
+          </>}
         </p>}
       </div>
       : <div className="grid gap-6">

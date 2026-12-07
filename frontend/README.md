@@ -267,7 +267,8 @@ explanation on each card. Keep these explanations inline.
 
 ## Suggested action plan
 
-On `/plan`, **Suggest a plan** is a menu with two options. **Your top 8 gaps** (or "or let us suggest a plan" on an empty plan) opens
+On `/plan`, **Suggest a plan** is a menu with two options. **Your top 8 gaps** ("All your gaps (N)" when there
+are fewer than 8; or "or let us suggest a plan" on an empty plan) opens
 `components/plan/suggested-plan.tsx`, which calls `streamActionPlanSuggestions` (`lib/api/action-plans.ts`,
 backend `POST /action-plans/suggestions/stream`). A first plan can take up to a minute, so
 `components/plan/plan-building.tsx` shows the real build stages as they stream in: the gaps read, the
@@ -284,3 +285,5 @@ ahead. `orderPlan` (`lib/career.ts`) puts steps with a position first, in that o
 picks 1–8 of their gaps in `components/plan/gap-picker.tsx` (all gaps, biggest first, as on the Gaps page),
 then **Build plan** streams with `mode: "selected"` and `skill_ids`. The plan, cards and **Add all** work as
 above, but count only the chosen gaps. **Change gaps** goes back to the picker with the same picks.
+With one gap, **Choose your gaps** is hidden (it would give the same plan); with none, the menu is disabled
+and says "No gaps to plan for".
