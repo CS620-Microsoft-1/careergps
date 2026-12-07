@@ -11,7 +11,9 @@ import { resources, resume, run, user } from "@/test/fixtures";
 vi.mock("@/components/plan/plan-provider", () => ({ usePlan: vi.fn() }));
 vi.mock("@/components/skill-gaps/skill-gap-provider", () => ({ useSkillGapAnalysis: vi.fn() }));
 vi.mock("@/components/plan/roadmap-export-button", () => ({ RoadmapExportButton: () => null }));
-vi.mock("@/components/plan/suggested-plan", () => ({ SuggestedPlan: () => <div>Suggested plan panel</div> }));
+vi.mock("@/components/plan/suggested-plan", () => ({
+  SuggestedPlan: ({ choose }: { choose?: boolean }) => <div>{choose ? "Chosen gaps panel" : "Suggested plan panel"}</div>,
+}));
 
 type Analysis = ReturnType<typeof useSkillGapAnalysis>;
 
@@ -35,6 +37,8 @@ describe("PlanView suggestions", () => {
     render(<PlanView />);
     expect(screen.getByRole("button", { name: "Suggest a plan" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "or let us suggest a plan" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose gaps" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "or choose the gaps to plan for" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Complete skill gap analysis" })).toHaveAttribute("href", "/gaps");
   });
 
@@ -56,5 +60,21 @@ describe("PlanView suggestions", () => {
     expect(button).toBeEnabled();
     await userEvent.click(button);
     expect(screen.getByText("Suggested plan panel")).toBeInTheDocument();
+  });
+
+  it("opens the chosen-gaps panel, one panel at a time", async () => {
+    render(<PlanView />);
+    await userEvent.click(screen.getByRole("button", { name: "Choose gaps" }));
+    expect(screen.getByText("Chosen gaps panel")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Choose gaps" })).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Suggest a plan" }));
+    expect(screen.getByText("Suggested plan panel")).toBeInTheDocument();
+    expect(screen.queryByText("Chosen gaps panel")).not.toBeInTheDocument();
+  });
+
+  it("offers both on an empty plan", async () => {
+    render(<PlanView />);
+    await userEvent.click(screen.getByRole("button", { name: "or choose the gaps to plan for" }));
+    expect(screen.getByText("Chosen gaps panel")).toBeInTheDocument();
   });
 });

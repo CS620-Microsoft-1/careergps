@@ -279,3 +279,8 @@ Each card shows its type as a tag and its details as provider, then `time` · `c
 **Add all to my plan** sends the whole plan in one request (`PUT /plan/suggested`): steps get `position`
 1..N, clubs none, and every other saved item loses its position, so an older suggested plan no longer sorts
 ahead. `orderPlan` (`lib/career.ts`) puts steps with a position first, in that order, then the rest by gap.
+
+**Choose gaps** (or "or choose the gaps to plan for") opens the same panel with `choose`: the student first
+picks 1–8 of their gaps in `components/plan/gap-picker.tsx` (all gaps, biggest first, as on the Gaps page),
+then **Build plan** streams with `mode: "selected"` and `skill_ids`. The plan, cards and **Add all** work as
+above, but count only the chosen gaps. **Change gaps** goes back to the picker with the same picks.
