@@ -4,15 +4,16 @@ Three layers: the request from the frontend, the Agent's raw answer (mirrors
 app/prompts/action_plan/response-format.json; untrusted until validated), and the API response,
 whose items are validated and carry the full resource card.
 """
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.schemas.resources import Resource
 from app.schemas.skill_gap_web import JobFamily
 
-# PR 2 adds "skill", PR 3 "extend".
-ActionPlanMode = Literal["full"]
+# full: the student's top gaps. selected: only the gaps the student picked (1..MAX_SELECTED_GAPS).
+ActionPlanMode = Literal["full", "selected"]
+MAX_SELECTED_GAPS = 8
 ActionPlanStrategy = Literal["balanced", "fastest", "hands_on", "credential", "campus"]
 ActionPlanSource = Literal["agent", "rules"]
 
@@ -27,6 +28,19 @@ class _Strict(BaseModel):
 class ActionPlanRequest(_Strict):
     job_family: JobFamily
     mode: ActionPlanMode = "full"
+    # Required in "selected" mode, not allowed in "full". Any order; the plan keeps the gap priority order.
+    skill_ids: list[str] | None = Field(default=None, min_length=1, max_length=MAX_SELECTED_GAPS)
+
+    @model_validator(mode="after")
+    def _skill_ids_match_mode(self) -> Self:
+        if self.mode == "selected":
+            if self.skill_ids is None:
+                raise ValueError("Pick at least one gap")
+            if len(set(self.skill_ids)) != len(self.skill_ids):
+                raise ValueError("Each gap can be picked once")
+        elif self.skill_ids is not None:
+            raise ValueError("skill_ids is only used in selected mode")
+        return self
 
 
 # ── Agent output (must match response-format.json) ──────────────────────────────────────────────
