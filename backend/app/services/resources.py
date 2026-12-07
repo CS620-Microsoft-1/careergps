@@ -1,8 +1,7 @@
 """The curated resource catalog, filtered by role and school.
 
-Certifications, school courses and student orgs come from the database (app/services/catalog_store.py);
-online courses from data/resources.yaml and projects from data/projects.json. The database is seeded
-from data/resources.yaml plus the UW–Madison course guide data in data/uw_courses.
+Certifications, school courses, student orgs and projects come from the database catalog.
+Online courses come from data/resources.yaml.
 """
 from functools import lru_cache
 import json
@@ -54,7 +53,7 @@ def load_catalog() -> tuple[dict, ...]:
 
 
 @lru_cache
-def load_projects() -> tuple[dict, ...]:
+def load_project_files() -> tuple[dict, ...]:
     """Hand-written projects first, then the GitHub-sourced ones; an id appears once."""
     projects = json.loads(PROJECTS_PATH.read_text(encoding="utf-8"))
     if GITHUB_PROJECTS_PATH.exists():
@@ -65,8 +64,13 @@ def load_projects() -> tuple[dict, ...]:
     return tuple(unique.values())
 
 
+def load_projects() -> tuple[dict, ...]:
+    projects = catalog_store.get_snapshot().projects
+    return load_project_files() if projects is None else projects
+
+
 def _project(project: dict) -> dict:
-    """A projects.json entry (the resources agent's catalog) as a resource."""
+    """A project catalog entry as a resource."""
     # Projects have no provider to name; the card's spot for it stays empty.
     return {"id": project["id"], "type": "project", "title": project["title"], "provider": "",
             "meta": f"{project['difficulty'].capitalize()} · about {project['estimated_hours']} hours",

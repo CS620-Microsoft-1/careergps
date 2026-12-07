@@ -115,6 +115,14 @@ describe("HomeView", () => {
     expect(card.getByRole("link", { name: "Start this step" })).toHaveAttribute("href", "/plan");
   });
 
+  it("recognizes a fully completed plan instead of treating it as empty", () => {
+    mockPlan([planItem("sql-course", "done"), planItem("sql-project", "done")]);
+    render(<HomeView />);
+    const card = section("Every saved step is done");
+    expect(card.getByRole("link", { name: "See action plan" })).toHaveAttribute("href", "/plan");
+    expect(screen.queryByText("Your plan is empty")).not.toBeInTheDocument();
+  });
+
   it("waits for the plan before picking a next turn", () => {
     mockPlan([], { status: "loading" });
     render(<HomeView />);

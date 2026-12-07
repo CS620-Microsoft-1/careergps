@@ -1,4 +1,4 @@
-"""Write the catalog tables (certifications, school_courses, student_orgs).
+"""Write the catalog tables (certifications, school_courses, student_orgs, projects).
 
 scripts/seed_catalog.py and the catalog refresh job both write through these functions.
 
@@ -19,15 +19,20 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
-from app.models.catalog import CatalogCertification, CatalogVersion, SchoolCourse, StudentOrg
+from app.models.catalog import CatalogCertification, CatalogProject, CatalogVersion, SchoolCourse, StudentOrg
 from app.services import catalog_store
 from app.services.certifications.catalog import core_skill_ids, validate_catalog
 from app.services.skill_gaps.assets import ASSET_ROOT
 
-Kind = Literal["certification", "school_course", "student_org"]
+Kind = Literal["certification", "school_course", "student_org", "project"]
 Result = Literal["inserted", "updated", "unchanged"]
 
-MODELS = {"certification": CatalogCertification, "school_course": SchoolCourse, "student_org": StudentOrg}
+MODELS = {
+    "certification": CatalogCertification,
+    "school_course": SchoolCourse,
+    "student_org": StudentOrg,
+    "project": CatalogProject,
+}
 CERTIFICATIONS = "certifications"
 COURSE_FIELDS = catalog_store.COURSE_FIELDS
 VERSIONED_FIELDS = frozenset({"name", "provider", "url", "cost_usd", "cost_note", "level", "skills", "active"})
@@ -119,6 +124,20 @@ def upsert_student_org(session: Session, data: dict, *, verified_at: date | None
                        source_url: str | None = None) -> Result:
     """Add or update one student org. verified_at/source_url=None keep the stored values."""
     return _upsert_school(session, "student_org", data, verified_at, source_url)
+
+
+def upsert_project(session: Session, data: dict, *, source_url: str | None = None) -> Result:
+    """Write a project with skill IDs from the CareerGPS catalog."""
+    from app.services.resources import FAMILY_TO_CATALOG
+
+    family = next((family for family, path in FAMILY_TO_CATALOG.items() if path == data["career_path"]), None)
+    if family is None:
+        raise ValueError(f"{data['id']} has an unknown career path")
+    unknown = set(data["supported_skill_ids"]) - core_skill_ids(_core_catalog())[family]
+    if unknown:
+        raise ValueError(f"{data['id']} has unknown skills: {sorted(unknown)}")
+    values = {"id": data["id"], "details": {key: value for key, value in data.items() if key != "id"}}
+    return _upsert(session, "project", values, source_url=source_url or None)
 
 
 def deactivate(session: Session, kind: Kind, row_id: str) -> bool:

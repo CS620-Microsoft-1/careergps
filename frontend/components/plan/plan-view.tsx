@@ -28,12 +28,17 @@ import { cn } from "@/lib/utils";
 const STEP_MOVE = { duration: 0.28, ease: [0.77, 0, 0.175, 1] } as const;
 
 export function PlanView() {
-  const { family, run, snapshot, loaded, error } = useSkillGapAnalysis();
+  const { family, run, snapshot, loaded, error, awaiting, submitting, restoring } = useSkillGapAnalysis();
   const plan = usePlan();
   const [view, setView] = useState<"flowchart" | "list">("flowchart");
   // The suggested plan is an add-on: closed until the student asks for it.
   const [suggesting, setSuggesting] = useState(false);
-  const canSuggest = loaded && Boolean(snapshot) && plan.status === "ready";
+  const planReady = loaded && Boolean(snapshot) && plan.status === "ready" && plan.family === family;
+  // Suggestions require the latest completed analysis for this résumé and destination.
+  const canSuggest = planReady && !awaiting && !submitting && !restoring
+    && snapshot?.job_family === family && run?.status === "completed" && Boolean(run.report)
+    && run.job_family === family && run.report?.job_family === family
+    && run.resume_id === snapshot.resume_id && run.user_id === snapshot.user_id;
   const report = run?.status === "completed" ? run.report : null;
   const gaps = report ? rankGaps(report).map((gap) => gap.skill_id) : [];
   const ordered = orderPlan(plan.items, plan.resources, gaps);
@@ -55,9 +60,12 @@ export function PlanView() {
         </div>
         <Button asChild variant="outline" size="lg"><Link href="/resources"><Plus data-icon="inline-start" />Add resources</Link></Button>
         <RoadmapExportButton key={`${family}:${run?.id ?? ""}`} />
-        {canSuggest && <Button variant="outline" size="lg" aria-expanded={suggesting} onClick={() => setSuggesting(true)}>
-          <Route data-icon="inline-start" />Suggest a plan
-        </Button>}
+        {planReady && <div className="grid gap-1.5">
+          <Button variant="outline" size="lg" disabled={!canSuggest} aria-expanded={canSuggest && suggesting} onClick={() => setSuggesting(true)}>
+            <Route data-icon="inline-start" />Suggest a plan
+          </Button>
+          {!canSuggest && <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>}
+        </div>}
       </div>} />
 
     {canSuggest && suggesting && <div className="mb-6"><SuggestedPlan key={family} family={family} gapOrder={gaps} onClose={() => setSuggesting(false)} /></div>}
@@ -71,7 +79,7 @@ export function PlanView() {
         <h2 className="text-section">Your plan is empty</h2>
         <p className="max-w-md text-muted-foreground">Save a few courses, projects or clubs that close your gaps. We’ll order them so the biggest gap comes first.</p>
         <Button asChild size="lg" className="mt-2"><Link href={gaps[0] ? `/resources?gap=${gaps[0]}` : "/resources"}>Browse resources<ArrowRight data-icon="inline-end" /></Link></Button>
-        {!suggesting && <button type="button" onClick={() => setSuggesting(true)}
+        {canSuggest && !suggesting && <button type="button" onClick={() => setSuggesting(true)}
           className="min-h-9 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">or let us suggest a plan</button>}
       </div>
       : <div className="grid gap-6">
