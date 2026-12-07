@@ -17,6 +17,8 @@ from tests.test_skill_gap_authenticated_api import FakeAccounts, FakeVerifier, U
 
 URL = "/action-plans/suggestions"
 BODY = {"job_family": "software_engineer"}
+SELECTED = {"job_family": "software_engineer", "mode": "selected", "skill_ids": ["security", "testing"]}
+FORGED = {**SELECTED, "skill_ids": ["testing", "made_up"]}
 
 
 class FakeRuns:
@@ -107,7 +109,7 @@ class ActionPlanRouteTest(RouteTestCase):
         self.assertEqual(response.json()["skill_gap_run_id"], run().id)
         [(called_run, options)] = self.planner.calls
         self.assertEqual(called_run.job_family, "software_engineer")
-        self.assertEqual(options, {"mode": "full", "university": "University of Wisconsin-Madison",
+        self.assertEqual(options, {"mode": "full", "skill_ids": None, "university": "University of Wisconsin-Madison",
                                    "taken_course_ids": {"cs_400"}, "done_resource_ids": {"p_done"}})
 
     def test_ends_the_read_transaction_before_the_agent(self) -> None:
@@ -141,6 +143,36 @@ class ActionPlanRouteTest(RouteTestCase):
             with self.subTest(body):
                 self.assertEqual(self.post(body).status_code, 422)
 
+
+
+class SelectedGapsRouteTest(RouteTestCase):
+    STREAM = URL + "/stream"
+
+    def test_passes_the_picked_gaps_to_the_planner(self) -> None:
+        for url in (URL, self.STREAM):
+            with self.subTest(url):
+                self.planner.calls.clear()
+                response = self.client.post(url, json=SELECTED, headers=self.headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                options = self.planner.calls[0][1]
+                self.assertEqual((options["mode"], options["skill_ids"]), ("selected", ["security", "testing"]))
+
+    def test_full_mode_passes_no_picks(self) -> None:
+        self.post()
+        self.assertEqual((self.planner.calls[0][1]["mode"], self.planner.calls[0][1]["skill_ids"]), ("full", None))
+
+    def test_a_skill_that_is_not_a_gap_is_422_before_any_work(self) -> None:
+        for url in (URL, self.STREAM):
+            with self.subTest(url):
+                response = self.client.post(url, json=FORGED, headers=self.headers)
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"], "Pick gaps from your latest analysis")
+        self.assertEqual(self.planner.calls, [])
+
+    def test_selected_mode_without_picks_is_422(self) -> None:
+        body = {"job_family": "software_engineer", "mode": "selected"}
+        self.assertEqual(self.post(body).status_code, 422)
+        self.assertEqual(self.planner.calls, [])
 
 
 class ActionPlanStreamRouteTest(RouteTestCase):
