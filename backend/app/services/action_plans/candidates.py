@@ -61,6 +61,20 @@ def gaps_from_report(report: dict) -> list[dict]:
     return top_gaps(report)
 
 
+class UnknownGap(ValueError):
+    """A picked skill is not one of the run's gaps."""
+
+
+def selected_gaps(report: dict, skill_ids: list[str]) -> list[dict]:
+    """The picked gaps from all of the run's scored gaps (not only the top ones), highest priority first."""
+    gaps = top_gaps(report, limit=None)
+    known = {gap["skill_id"] for gap in gaps}
+    if not set(skill_ids) <= known:
+        raise UnknownGap("Pick gaps from your latest analysis")
+    picked = set(skill_ids)
+    return [gap for gap in gaps if gap["skill_id"] in picked]
+
+
 def cached_project_picks(run_id: str, directory: Path = LOCAL_RESULTS) -> tuple[str, ...]:
     """IDs from the project Agent's skill-ID cache for this run, or ()."""
     if not _RUN_ID.fullmatch(run_id):

@@ -10,7 +10,7 @@ from uuid import UUID
 from app.core.config import ActionPlanSettings
 from app.services import agent_calls
 from app.schemas.skill_gap_web import SkillGapRun
-from app.services.action_plans.candidates import Picks, Sources
+from app.services.action_plans.candidates import Picks, Sources, UnknownGap
 from app.services.action_plans.planner import ActionPlanner
 
 USER_ID = UUID("00000000-0000-0000-0000-000000000001")
@@ -290,6 +290,41 @@ class StageEventTest(PlannerTestCase):
         events: list[dict] = []
         self.planner().suggest(run(priorities={"testing": None}), on_event=events.append)
         self.assertEqual(events, [])
+
+
+
+class SelectedModeTest(PlannerTestCase):
+    def test_payload_has_only_the_picked_gaps_in_priority_order(self) -> None:
+        agent = FakeAgent()
+        result = self.planner(agent).suggest(run(), mode="selected", skill_ids=["security", "testing"])
+        payload = agent.payloads[0]
+        self.assertEqual(payload["mode"], "selected")
+        self.assertEqual([gap["skill_id"] for gap in payload["gaps"]], ["testing", "security"])
+        self.assertEqual({item["resource_id"] for item in payload["candidates"]}, {"p_test", "online_test", "cert_sec"})
+        self.assertEqual(result.mode, "selected")
+        self.assertLessEqual(set(result.uncovered_skill_ids), {"testing", "security"})
+        self.assertLessEqual(set(result.plans[0].covered_skill_ids), {"testing", "security"})
+
+    def test_each_selection_is_cached_apart_from_the_full_plan(self) -> None:
+        agent = FakeAgent()
+        planner = self.planner(agent)
+        planner.suggest(run())
+        planner.suggest(run(), mode="selected", skill_ids=["testing"])
+        planner.suggest(run(), mode="selected", skill_ids=["testing"])
+        planner.suggest(run(), mode="selected", skill_ids=["system_design"])
+        self.assertEqual(len(agent.payloads), 3)
+        self.assertEqual(len(self.cache_files()), 3)
+
+    def test_rule_plan_covers_only_the_picked_gaps(self) -> None:
+        result = self.planner(configured=False).suggest(run(), mode="selected", skill_ids=["cloud"])
+        self.assertEqual(result.source, "rules")
+        self.assertEqual(result.plans[0].covered_skill_ids, ["cloud"])
+
+    def test_a_skill_that_is_not_a_gap_is_rejected_before_any_work(self) -> None:
+        agent = FakeAgent()
+        with self.assertRaises(UnknownGap):
+            self.planner(agent).suggest(run(), mode="selected", skill_ids=["testing", "made_up"])
+        self.assertEqual(agent.payloads, [])
 
 
 if __name__ == "__main__":

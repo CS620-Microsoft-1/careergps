@@ -1,12 +1,11 @@
 """The curated resource catalog, filtered by role and school.
 
-Certifications, school courses and student orgs come from the database (app/services/catalog_store.py);
-online courses from data/resources.yaml and projects from data/projects.json. The database is seeded
-from data/resources.yaml plus the UW–Madison course guide data in data/uw_courses.
+Certifications, school courses, student orgs and projects come from the database catalog.
+Online courses come from data/resources.yaml.
 """
 from functools import lru_cache
 import json
-import re
+import unicodedata
 
 import yaml
 
@@ -28,18 +27,20 @@ FAMILY_TO_CATALOG = {
     "ai_engineer": "AI/ML Engineering",
 }
 
-# Spellings students use for the same school, after _school_key.
+# Spellings students use for the same school, after school_key.
 _SCHOOL_ALIASES = {"uwmadison": "universityofwisconsinmadison"}
 
 
-def _school_key(name: str | None) -> str:
-    key = re.sub(r"[^a-z]", "", (name or "").lower())
+def school_key(name: str | None) -> str:
+    """Shared school identifier for public filtering and grouping, including known aliases."""
+    key = "".join(char for char in unicodedata.normalize("NFKC", name or "").casefold() if char.isalnum())
     return _SCHOOL_ALIASES.get(key, key)
 
 
 def same_school(school: str | None, university: str | None) -> bool:
     """Whether a catalog row's school is the student's university, whichever way it is spelled."""
-    return _school_key(school) == _school_key(university)
+    key = school_key(school)
+    return bool(key) and key == school_key(university)
 
 
 @lru_cache
@@ -52,7 +53,7 @@ def load_catalog() -> tuple[dict, ...]:
 
 
 @lru_cache
-def load_projects() -> tuple[dict, ...]:
+def load_project_files() -> tuple[dict, ...]:
     """Hand-written projects first, then the GitHub-sourced ones; an id appears once."""
     projects = json.loads(PROJECTS_PATH.read_text(encoding="utf-8"))
     if GITHUB_PROJECTS_PATH.exists():
@@ -63,8 +64,13 @@ def load_projects() -> tuple[dict, ...]:
     return tuple(unique.values())
 
 
+def load_projects() -> tuple[dict, ...]:
+    projects = catalog_store.get_snapshot().projects
+    return load_project_files() if projects is None else projects
+
+
 def _project(project: dict) -> dict:
-    """A projects.json entry (the resources agent's catalog) as a resource."""
+    """A project catalog entry as a resource."""
     # Projects have no provider to name; the card's spot for it stays empty.
     return {"id": project["id"], "type": "project", "title": project["title"], "provider": "",
             "meta": f"{project['difficulty'].capitalize()} · about {project['estimated_hours']} hours",
@@ -128,7 +134,7 @@ def resources_for(family: str, university: str | None) -> list[dict]:
     """Resources that close at least one of the role's skills; school ones only for that school.
     School courses not taught recently are left out (course_listing.is_listed)."""
     skills = family_skills(family)
-    school = _school_key(university)
+    school = school_key(university)
     result = []
     snapshot = catalog_store.get_snapshot()
     online = [entry for entry in load_catalog() if entry["type"] not in catalog_store.DATABASE_TYPES]
@@ -136,7 +142,7 @@ def resources_for(family: str, university: str | None) -> list[dict]:
     projects = [_project(project) for project in load_projects() if project["career_path"] == FAMILY_TO_CATALOG[family]]
     # Same order as before the move: clubs, online courses, school courses, certifications, projects.
     for entry in [*snapshot.student_orgs, *online, *snapshot.school_courses, *certifications, *projects]:
-        if entry.get("school") and _school_key(entry["school"]) != school:
+        if entry.get("school") and school_key(entry["school"]) != school:
             continue
         if entry["type"] == "school_course" and not is_listed(entry):
             continue

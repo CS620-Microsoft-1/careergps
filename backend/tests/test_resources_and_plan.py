@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 import uuid
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api import deps
@@ -14,6 +15,7 @@ from types import SimpleNamespace
 
 from app.services import plans
 from app.schemas.certifications import Certification
+from app.services.copilot.online_courses import lookup_online_course
 from app.services.resources import (
     _certification, certification_cost, family_skills, load_catalog, resources_for, school_details,
 )
@@ -68,6 +70,44 @@ class ResourceCatalogTests(unittest.TestCase):
         known = family_skills("software_engineer") | family_skills("data_analyst") | family_skills("ai_engineer")
         for entry in load_catalog():
             self.assertTrue(set(entry["skills"]) <= known, entry["id"])
+
+
+class CopilotOnlineCourseLookupTests(unittest.TestCase):
+    def test_kaggle_pandas_by_title_or_provider_and_title_matches_resources(self):
+        listed = next(entry for entry in load_catalog() if entry["id"] == "kaggle-pandas")
+        for query in ("Pandas", "Kaggle Learn Pandas", " kaggle   learn — PANDAS "):
+            with self.subTest(query=query):
+                course = lookup_online_course(query)
+                self.assertEqual(course, listed)
+                self.assertEqual(course["type"], "online_course")
+                course["skills"].clear()
+                self.assertTrue(listed["skills"])
+
+    def test_duplicate_titles_require_provider_and_return_only_public_fields(self):
+        first = {"id": "a", "type": "online_course", "title": "Intro", "provider": "A",
+                 "meta": "Self-paced", "description": "Practice", "skills": ["python"], "private_note": "internal"}
+        second = {**first, "id": "b", "provider": "B"}
+        with patch("app.services.resources.load_catalog", return_value=(first, second)):
+            with self.assertRaises(HTTPException) as ambiguous:
+                lookup_online_course("Intro")
+            self.assertEqual(ambiguous.exception.status_code, 409)
+            self.assertIn("A — Intro", ambiguous.exception.detail)
+            self.assertIn("B — Intro", ambiguous.exception.detail)
+            course = lookup_online_course("B Intro")
+            self.assertEqual(course, {k: v for k, v in second.items() if k != "private_note"})
+            self.assertNotIn("cost", course)
+            self.assertNotIn("time", course)
+
+    def test_unknown_and_non_public_courses_are_distinct_from_catalog_failure(self):
+        for entry in ({"id": "a", "type": "school_course", "title": "Intro"},
+                      {"id": "b", "type": "online_course", "school": "Example University", "title": "Intro"}):
+            with self.subTest(entry=entry), patch("app.services.resources.load_catalog", return_value=(entry,)):
+                self.assertIsNone(lookup_online_course("Intro"))
+        self.assertIsNone(lookup_online_course("course that is not listed"))
+        with patch("app.services.resources.load_catalog", side_effect=FileNotFoundError()):
+            with self.assertRaises(HTTPException) as unavailable:
+                lookup_online_course("Pandas")
+            self.assertEqual(unavailable.exception.status_code, 503)
 
 
 class CardDetailsTests(unittest.TestCase):

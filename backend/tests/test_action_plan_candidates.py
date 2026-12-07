@@ -7,7 +7,8 @@ from unittest.mock import patch
 from app.schemas.certifications import Certification
 from app.services.action_plans import candidates as module
 from app.services.action_plans.candidates import (
-    Picks, Sources, agent_payload, build_candidates, cached_project_picks, gaps_from_report, load_sources,
+    Picks, Sources, UnknownGap, agent_payload, build_candidates, cached_project_picks, gaps_from_report,
+    load_sources, selected_gaps,
 )
 
 RUN_ID = "0123456789abcdef0123456789abcdef"
@@ -74,6 +75,26 @@ class GapsFromReportTest(unittest.TestCase):
         report = {"skills": [skill("low", 0.2, 0.1), skill("none", 0, 0.9), skill("unscored", 0.5, None),
                              skill("high", 0.7, 0.8), skill("strong", 0.1, 0.95, strength=0.7)]}
         self.assertEqual([gap["skill_id"] for gap in gaps_from_report(report)], ["high", "low"])
+
+
+def scored(count: int) -> dict:
+    """A report with gaps g0..g{count-1}, g0 the highest priority."""
+    return {"skills": [{"skill_id": f"g{i}", "skill_name": f"G{i}", "skill_gap": 0.5, "skill_gap_grade": "C",
+                        "priority": 1 - i / 100, "resume_evidence_strength": 0.2} for i in range(count)]}
+
+
+class SelectedGapsTest(unittest.TestCase):
+    def test_keeps_priority_order_not_pick_order(self) -> None:
+        self.assertEqual([gap["skill_id"] for gap in selected_gaps(scored(5), ["g3", "g0"])], ["g0", "g3"])
+
+    def test_can_pick_gaps_beyond_the_top_ones(self) -> None:
+        report = scored(12)
+        self.assertNotIn("g10", [gap["skill_id"] for gap in gaps_from_report(report)])
+        self.assertEqual([gap["skill_id"] for gap in selected_gaps(report, ["g10"])], ["g10"])
+
+    def test_rejects_a_skill_that_is_not_a_gap(self) -> None:
+        with self.assertRaises(UnknownGap):
+            selected_gaps(scored(3), ["g0", "made_up"])
 
 
 class BuildCandidatesTest(unittest.TestCase):

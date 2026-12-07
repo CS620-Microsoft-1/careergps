@@ -269,3 +269,72 @@ describe("SuggestedPlan", () => {
     expect(screen.getByText("Built from your gap ranking.")).toBeInTheDocument();
   });
 });
+
+describe("SuggestedPlan, choosing the gaps", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    addSuggested.mockResolvedValue(true);
+    mockPlan();
+  });
+
+  function renderChooser(onClose = vi.fn()) {
+    render(<SuggestedPlan family="data_analyst" gapOrder={GAP_ORDER} onClose={onClose} choose />);
+    return onClose;
+  }
+
+  const pick = (name: RegExp) => userEvent.click(screen.getByRole("button", { name }));
+  const buildPlan = () => userEvent.click(screen.getByRole("button", { name: "Build plan" }));
+
+  it("asks for nothing until the student picks gaps and builds", async () => {
+    renderChooser();
+    expect(screen.getByRole("heading", { name: "Choose the gaps to plan for" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Build plan" })).toBeDisabled();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(streamActionPlanSuggestions).not.toHaveBeenCalled();
+  });
+
+  it("builds a plan for the picked gaps only, in gap order", async () => {
+    vi.mocked(streamActionPlanSuggestions).mockResolvedValue(suggestions({ mode: "selected" }));
+    renderChooser();
+    await pick(/^Dashboard development/);
+    await pick(/^SQL/);
+    await buildPlan();
+    expect(streamActionPlanSuggestions).toHaveBeenCalledWith("data_analyst", expect.any(Function),
+      { mode: "selected", skillIds: ["sql", "dashboarding"], signal: expect.any(AbortSignal) });
+    await screen.findByRole("heading", { name: "SQL first, then dashboards" });
+    expect(screen.getByText(/chosen gaps covered/)).toHaveTextContent("2 of 2 chosen gaps covered");
+    expect(screen.queryByText(/Gaps page/)).not.toBeInTheDocument();
+  });
+
+  it("goes back to the picker with the same picks from Change gaps", async () => {
+    vi.mocked(streamActionPlanSuggestions).mockResolvedValue(suggestions({ mode: "selected" }));
+    renderChooser();
+    await pick(/^SQL/);
+    await buildPlan();
+    await screen.findByRole("heading", { name: "SQL first, then dashboards" });
+    await userEvent.click(screen.getByRole("button", { name: "Change gaps" }));
+    expect(screen.getByRole("button", { name: /^SQL/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Build plan" })).toBeEnabled();
+  });
+
+  it("returns to the picker when the build is cancelled", async () => {
+    vi.mocked(streamActionPlanSuggestions).mockReturnValue(new Promise(() => {}));
+    const onClose = renderChooser();
+    await pick(/^SQL/);
+    await buildPlan();
+    await userEvent.click(await screen.findByRole("button", { name: /cancel/i }));
+    expect(screen.getByRole("heading", { name: "Choose the gaps to plan for" })).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("asks again for the same picks on Try again", async () => {
+    vi.mocked(streamActionPlanSuggestions).mockRejectedValueOnce(new ApiError(422, "x", "Pick gaps from your latest analysis"));
+    renderChooser();
+    await pick(/^Statistics/);
+    await buildPlan();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Pick gaps from your latest analysis");
+    vi.mocked(streamActionPlanSuggestions).mockResolvedValue(suggestions({ mode: "selected" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(vi.mocked(streamActionPlanSuggestions).mock.calls.at(-1)?.[2]).toMatchObject({ skillIds: ["statistics"] });
+  });
+});

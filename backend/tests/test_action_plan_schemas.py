@@ -62,10 +62,24 @@ class ActionPlanRequestTest(unittest.TestCase):
 
     def test_rejects_unknown_fields_modes_and_families(self) -> None:
         for name, data in {"extra field": {"job_family": "software_engineer", "skill_id": "testing"},
-                           "mode not enabled yet": {"job_family": "software_engineer", "mode": "skill"},
+                           "unknown mode": {"job_family": "software_engineer", "mode": "skill"},
                            "unknown family": {"job_family": "astronaut"}}.items():
             with self.subTest(name), self.assertRaises(ValidationError):
                 ActionPlanRequest.model_validate(data)
+
+    def test_selected_mode_takes_one_to_eight_unique_gaps(self) -> None:
+        request = ActionPlanRequest(job_family="data_analyst", mode="selected", skill_ids=["sql", "python"])
+        self.assertEqual(request.skill_ids, ["sql", "python"])
+        ActionPlanRequest(job_family="data_analyst", mode="selected", skill_ids=[f"s{i}" for i in range(8)])
+        for name, skill_ids in {"missing": None, "empty": [], "nine": [f"s{i}" for i in range(9)],
+                                "repeated": ["sql", "sql"]}.items():
+            with self.subTest(name), self.assertRaises(ValidationError):
+                ActionPlanRequest(job_family="data_analyst", mode="selected", skill_ids=skill_ids)
+
+    def test_full_mode_takes_no_gaps(self) -> None:
+        self.assertIsNone(ActionPlanRequest(job_family="data_analyst").skill_ids)
+        with self.assertRaises(ValidationError):
+            ActionPlanRequest(job_family="data_analyst", skill_ids=["sql"])
 
 
 class PlanPositionSchemaTest(unittest.TestCase):

@@ -104,6 +104,7 @@ app/                 routes, layouts, global styles
 components/ui/       shadcn/ui primitives (owned source, restyle freely)
 components/layout/   app shell: sidebar, topbar, mobile nav, user menu, page header, backend status
 components/auth/     login, signup, onboarding pieces
+components/copilot/ Non-modal Copilot dock and continuous conversation
 components/plan/     action plan page, saved-plan state, suggested plan
 components/common/   shared building blocks (logo, form fields, empty states)
 lib/                 nav items, form options, validation schemas, utilities
@@ -221,14 +222,53 @@ plus with the browser's default font size raised to 20px. No page may scroll hor
 
 ## Copilot
 
-**Planned, not built yet.** The **Ask CareerGPS** panel will be the single place for questions,
-explanations and sources, with each answer carrying its citations and the agent steps behind it.
-Until it exists, an agent's one-line reason is shown inline on its card (resource picks on Resources,
-steps of a suggested plan on Action plan). Don't add separate "why", source or analysis-detail panels.
+Open Copilot in the setup header or the signed-in workspace navigation. The dock
+retains its layout, one ongoing conversation, account-scoped localStorage history/draft,
+confirmed Clear and restart, cancellation, retry and earlier-message loading.
+
+Once signed in, users can ask how to use CareerGPS, request career or learning advice, or rewrite
+supplied text before choosing a target role or uploading a résumé. In the workspace, questions
+about saved data can draw on the active destination's confirmed résumé, selected skill-gap
+report and saved Action plan. The user performs actions such as saving resources or starting an analysis on the corresponding page.
+
+The panel queries authenticated `/copilot/capabilities`. When Copilot is disabled, unconfigured
+or capability loading fails, sending stays unavailable. See [backend setup](../backend/README.md#copilot).
+An enabled Copilot still handles greetings without reading personal data. A missing report
+is explained rather than silently starting an analysis.
+
+General chat sends the question and recent general-chat history. Destination-specific chat also
+sends the direction and optional displayed report ID. The browser checks that the visible user,
+direction and résumé match the selected report. The backend verifies ownership and freshness.
+Replies contain text, `mode: foundry_chat`, the direction (null in general chat) and up to eight
+backend-generated sources shown through Evidence.
+
+Account state subscribes to Supabase login changes. An owner change resets the displayed
+account and cancels old pending chat work; same-user token refresh preserves the conversation.
+Each Copilot request is bound locally to its expected owner, checks the actual session before
+sending and before accepting returned data, and rejects a stale-tab mismatch without signing
+out the new account. Owner-bound GETs are not shared with another account's pending request.
+A backend 401 shows the existing sign-in error; it no longer automatically clears the shared
+Supabase session or redirects. Use the explicit Sign out action when signing in again.
+
+Existing version-1 localStorage keys and old message labels are retained. Only completed new
+chat pairs from the same context (general chat or the selected résumé/direction) enter model history.
+Direction, résumé or displayed-report changes cancel a pending destination-specific reply.
+A general reply can finish while the destination loads. Clear removes this account's conversation
+and draft from this browser. The browser ignores late replies after cancellation.
+
+New replies render supported bold spans as escaped React text. Existing historical source
+entries and literal resume-receipt text remain readable; no new Markdown dependency is added.
+
+Validation: run `npm test`, `npm run typecheck` and relevant ESLint. Network and Supabase are
+mocked by the unit tests; a real cross-tab account-switch check remains a manual acceptance step.
+
+Resource picks on Resources and suggested steps on Action plan show a short
+explanation on each card. Keep these explanations inline.
 
 ## Suggested action plan
 
-On `/plan`, **Suggest a plan** (or "or let us suggest a plan" on an empty plan) opens
+On `/plan`, **Suggest a plan** is a menu with two options. **Your top 8 gaps** ("All your gaps (N)" when there
+are fewer than 8; or "or let us suggest a plan" on an empty plan) opens
 `components/plan/suggested-plan.tsx`, which calls `streamActionPlanSuggestions` (`lib/api/action-plans.ts`,
 backend `POST /action-plans/suggestions/stream`). A first plan can take up to a minute, so
 `components/plan/plan-building.tsx` shows the real build stages as they stream in: the gaps read, the
@@ -240,3 +280,10 @@ Each card shows its type as a tag and its details as provider, then `time` · `c
 **Add all to my plan** sends the whole plan in one request (`PUT /plan/suggested`): steps get `position`
 1..N, clubs none, and every other saved item loses its position, so an older suggested plan no longer sorts
 ahead. `orderPlan` (`lib/career.ts`) puts steps with a position first, in that order, then the rest by gap.
+
+**Choose your gaps** (or "or choose the gaps to plan for") opens the same panel with `choose`: the student first
+picks 1–8 of their gaps in `components/plan/gap-picker.tsx` (all gaps, biggest first, as on the Gaps page),
+then **Build plan** streams with `mode: "selected"` and `skill_ids`. The plan, cards and **Add all** work as
+above, but count only the chosen gaps. **Change gaps** goes back to the picker with the same picks.
+With one gap, **Choose your gaps** is hidden (it would give the same plan); with none, the menu is disabled
+and says "No gaps to plan for".

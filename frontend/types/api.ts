@@ -314,7 +314,8 @@ export type Plan = { job_family: JobFamily; items: PlanItem[] };
  * from the rule planner when source is "rules". covered_skill_ids, project_hours and uncovered_skill_ids
  * are computed by the backend, never by the Agent.
  */
-export type ActionPlanMode = "full";
+/** full: the student's top gaps. selected: only the gaps they picked (skill_ids, 1..8). */
+export type ActionPlanMode = "full" | "selected";
 export type ActionPlanStrategy = "balanced" | "fastest" | "hands_on" | "credential" | "campus";
 export type ActionPlanItem = {
   resource_id: string;

@@ -4,15 +4,20 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("DATABASE_URL", "postgresql+psycopg://tester:placeholder@localhost:5432/test")
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api import deps
 from app.main import app
+from app.schemas.certifications import Certification
 from app.schemas.skill_gap_web import SkillGapRun
+from app.services.catalog_store import CatalogSnapshot, CatalogUnavailable
 from app.services.certifications.catalog import CATALOG_PATH, load_catalog, validate_catalog
+from app.services.copilot.certifications import lookup_certification
 from app.services.certifications.ranking import rank, top_gaps
 from app.services.certifications.recommender import CertificationRecommender, get_certification_recommender
 from app.services.skill_gaps.assets import ASSET_ROOT
@@ -69,6 +74,43 @@ class CatalogTests(unittest.TestCase):
             self.skipTest("certifications.json not added yet")
         catalog = load_catalog()
         self.assertTrue(catalog["certifications"])
+
+
+class CopilotCertificationLookupTests(unittest.TestCase):
+    def setUp(self):
+        self.credential = Certification.model_validate(cert(
+            "exam-A", {"software_engineer": ["testing"]}, name="Example Security+, Level 1",
+            cost_usd=None, cost_note="Price not published"))
+        catalog = patch("app.services.catalog_store.get_snapshot")
+        self.snapshot = catalog.start()
+        self.addCleanup(catalog.stop)
+        self.snapshot.return_value = CatalogSnapshot("database", "test", (self.credential,), (), ())
+
+    def test_named_lookup_recognizes_case_and_separators_without_guessing(self):
+        for query in ("Example Security+, Level 1", " EXAMPLE  Security+_—_level 1 ", "EXAM_A"):
+            with self.subTest(query=query):
+                self.assertEqual(lookup_certification(query), self.credential.model_dump())
+        for query in ("Security+", "Example Security, Level 1", "other", "  - "):
+            with self.subTest(query=query):
+                self.assertIsNone(lookup_certification(query))
+
+    def test_ambiguous_names_require_an_id(self):
+        other = self.credential.model_copy(update={"id": "exam-B", "name": "Example Security+ Level 1"})
+        self.snapshot.return_value = CatalogSnapshot("database", "test", (self.credential, other), (), ())
+        with self.assertRaises(HTTPException) as caught:
+            lookup_certification("example security+ level 1")
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(lookup_certification("exam-B")["id"], "exam-B")
+
+    def test_unavailable_catalog_is_distinct_from_a_missing_entry(self):
+        self.snapshot.return_value = CatalogSnapshot("files", "empty", (), (), ())
+        with self.assertRaises(CatalogUnavailable):
+            lookup_certification("Example Security+, Level 1")
+        for failure in (CatalogUnavailable(), FileNotFoundError()):
+            with self.subTest(failure=failure):
+                self.snapshot.side_effect = failure
+                with self.assertRaises(CatalogUnavailable):
+                    lookup_certification("Example Security+, Level 1")
 
 
 class RankingTests(unittest.TestCase):

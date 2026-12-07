@@ -5,9 +5,11 @@ candidate (clubs alongside), per-type maximums drop extras, and a missed minimum
 best-ranked unused candidate of that type, placed by gap and learn → prove → certify. An answer that is malformed or has no usable main path raises
 InvalidAgentAnswer, and the planner uses the rule plan instead.
 """
+from typing import get_args
+
 from pydantic import ValidationError
 
-from app.schemas.action_plans import AgentOutput, AgentPlan, AgentPlanItem
+from app.schemas.action_plans import ActionPlanMode, AgentOutput, AgentPlan, AgentPlanItem
 from app.services.action_plans.candidates import Candidates
 
 # The plan's parts (app/prompts/action_plan/Instructions.md, PICK).
@@ -29,7 +31,7 @@ def validate(raw: object, candidates: Candidates, gaps: list[dict], mode: str = 
         output = AgentOutput.model_validate(raw)
     except ValidationError as error:
         raise InvalidAgentAnswer("The answer does not match the response format") from error
-    if mode != "full":
+    if mode not in get_args(ActionPlanMode):
         raise InvalidAgentAnswer(f"Mode {mode!r} is not enabled")
     if not output.plans:
         raise InvalidAgentAnswer("The answer has no plan")

@@ -16,7 +16,8 @@ from app.models import User
 from app.schemas.action_plans import ActionPlanRequest, ActionPlanSuggestions
 from app.schemas.skill_gap_web import SkillGapRun
 from app.services.accounts import AccountService
-from app.services.action_plans.planner import ActionPlanner, get_action_planner
+from app.services.action_plans.candidates import UnknownGap
+from app.services.action_plans.planner import ActionPlanner, get_action_planner, plan_gaps
 from app.services import agent_calls, plans
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
 from app.services.skill_gaps.transport import SkillGapConfigurationError
@@ -44,6 +45,11 @@ def _prepare(request: ActionPlanRequest, user: User, db: Session, accounts: Acco
         raise HTTPException(status_code=409, detail="The latest skill gap analysis failed. Run it again")
     if run.status != "completed":
         raise HTTPException(status_code=409, detail="The skill gap analysis has not finished yet")
+    # Checked here, so a picked skill that isn't a gap is a plain 422 before any stream starts.
+    try:
+        plan_gaps(run.report, request.mode, request.skill_ids)
+    except UnknownGap as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
 
     # What the student already finished never comes back as a suggestion.
     try:
@@ -65,7 +71,7 @@ def suggestions(request: ActionPlanRequest,
                 ) -> ActionPlanSuggestions:
     run, taken, done = _prepare(request, user, db, accounts, runs)
     try:
-        return planner.suggest(run, mode=request.mode, university=user.university,
+        return planner.suggest(run, mode=request.mode, skill_ids=request.skill_ids, university=user.university,
                                taken_course_ids=taken, done_resource_ids=done)
     except OSError:
         raise HTTPException(status_code=503, detail=UNAVAILABLE) from None
@@ -94,8 +100,8 @@ def suggestions_stream(request: ActionPlanRequest,
 
     def work() -> None:
         try:
-            result = planner.suggest(run, mode=request.mode, university=university, taken_course_ids=taken,
-                                     done_resource_ids=done, on_event=events.put)
+            result = planner.suggest(run, mode=request.mode, skill_ids=request.skill_ids, university=university,
+                                     taken_course_ids=taken, done_resource_ids=done, on_event=events.put)
             events.put({"type": "result", "suggestions": result.model_dump(mode="json")})
         except OSError:
             events.put({"type": "error", "status": 503, "detail": UNAVAILABLE})

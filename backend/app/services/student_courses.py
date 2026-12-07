@@ -142,6 +142,12 @@ def _key(text: str) -> str:
     return re.sub(r"[\s.]", "", text.upper())
 
 
+def canonical_subject_code(subject: str) -> str:
+    """A subject code with course-list aliases resolved, for exact catalog lookups."""
+    key = _key(subject)
+    return next((canonical for canonical, aliases in _SUBJECT_ALIASES.items() if key in aliases), key)
+
+
 def _subject_pattern(subject: str) -> str:
     """"COMP SCI" → a regex that also matches "COMPSCI", "Comp. Sci." and the aliases."""
     key = _key(subject)
