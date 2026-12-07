@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import NumberFlow from "@number-flow/react";
-import { ArrowRight, Check, CircleCheck, Flag, LoaderCircle, Plus, RotateCcw, Route, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, CircleCheck, Flag, ListChecks, LoaderCircle, Plus, RotateCcw, Route, X } from "lucide-react";
 import { MotionConfig, motion } from "motion/react";
 
 import {
@@ -21,8 +21,14 @@ import { SuggestedPlan } from "@/components/plan/suggested-plan";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { orderPlan, rankGaps, type OrderedPlan, type PlanStep } from "@/lib/career";
 import { cn } from "@/lib/utils";
+
+/** How many of the biggest gaps the default suggested plan uses (backend: certifications/ranking.py MAX_GAPS). */
+const TOP_GAPS = 8;
 
 /** Steps moving to their new place. Strong ease-in-out: this is movement on screen, not an entrance. */
 const STEP_MOVE = { duration: 0.28, ease: [0.77, 0, 0.175, 1] } as const;
@@ -31,8 +37,9 @@ export function PlanView() {
   const { family, run, snapshot, loaded, error, awaiting, submitting, restoring } = useSkillGapAnalysis();
   const plan = usePlan();
   const [view, setView] = useState<"flowchart" | "list">("flowchart");
-  // The suggested plan is an add-on: closed until the student asks for it.
-  const [suggesting, setSuggesting] = useState(false);
+  // The suggested plan is an add-on: closed until the student asks for it. "top": built from the biggest
+  // gaps; "choose": the student picks the gaps first. One panel at a time.
+  const [suggesting, setSuggesting] = useState<"top" | "choose" | null>(null);
   const planReady = loaded && Boolean(snapshot) && plan.status === "ready" && plan.family === family;
   // Suggestions require the latest completed analysis for this résumé and destination.
   const canSuggest = planReady && !awaiting && !submitting && !restoring
@@ -41,6 +48,11 @@ export function PlanView() {
     && run.resume_id === snapshot.resume_id && run.user_id === snapshot.user_id;
   const report = run?.status === "completed" ? run.report : null;
   const gaps = report ? rankGaps(report).map((gap) => gap.skill_id) : [];
+  // Fewer gaps than the default plan's top TOP_GAPS: it covers them all, so the menu says so.
+  const hasGaps = gaps.length > 0;
+  const fewGaps = gaps.length < TOP_GAPS;
+  // With one gap, choosing would give the same plan as the default.
+  const canChoose = gaps.length > 1;
   const ordered = orderPlan(plan.items, plan.resources, gaps);
   const total = ordered.done.length + ordered.ahead.length + ordered.alongside.length;
   const next = ordered.ahead[0] ?? null;
@@ -61,14 +73,41 @@ export function PlanView() {
         <Button asChild variant="outline" size="lg"><Link href="/resources"><Plus data-icon="inline-start" />Add resources</Link></Button>
         <RoadmapExportButton key={`${family}:${run?.id ?? ""}`} />
         {planReady && <div className="grid gap-1.5">
-          <Button variant="outline" size="lg" disabled={!canSuggest} aria-expanded={canSuggest && suggesting} onClick={() => setSuggesting(true)}>
-            <Route data-icon="inline-start" />Suggest a plan
-          </Button>
-          {!canSuggest && <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild disabled={!canSuggest || !hasGaps}>
+              <Button variant="outline" size="lg">
+                <Route data-icon="inline-start" />Suggest a plan<ChevronDown data-icon="inline-end" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-64">
+              <DropdownMenuItem onSelect={() => setSuggesting("top")}>
+                <Route aria-hidden />
+                <span className="grid">
+                  <span className="font-bold">{fewGaps ? `All your gaps (${gaps.length})` : `Your top ${TOP_GAPS} gaps`}</span>
+                  <span className="text-sm text-muted-foreground">
+                    {fewGaps ? "A plan for every gap you have" : "A plan for your biggest gaps"}
+                  </span>
+                </span>
+              </DropdownMenuItem>
+              {canChoose && <DropdownMenuItem onSelect={() => setSuggesting("choose")}>
+                <ListChecks aria-hidden />
+                <span className="grid">
+                  <span className="font-bold">Choose your gaps</span>
+                  <span className="text-sm text-muted-foreground">Pick the ones to focus on</span>
+                </span>
+              </DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {!canSuggest ? <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>
+            : !hasGaps && <p className="text-xs/5 text-muted-foreground">No gaps to plan for</p>}
         </div>}
       </div>} />
 
-    {canSuggest && suggesting && <div className="mb-6"><SuggestedPlan key={family} family={family} gapOrder={gaps} onClose={() => setSuggesting(false)} /></div>}
+    {canSuggest && suggesting && <div className="mb-6">
+      {/* Keyed by mode too, so switching panels starts the other one fresh. */}
+      <SuggestedPlan key={`${family}:${suggesting}`} family={family} gapOrder={gaps} choose={suggesting === "choose"}
+        onClose={() => setSuggesting(null)} />
+    </div>}
 
     {!loaded || plan.status === "loading" ? <p role="status" className="flex items-center gap-2 text-muted-foreground"><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />Loading your plan…</p>
       // No snapshot because the profile couldn't be loaded, not because there's no résumé.
@@ -79,8 +118,15 @@ export function PlanView() {
         <h2 className="text-section">Your plan is empty</h2>
         <p className="max-w-md text-muted-foreground">Save a few courses, projects or clubs that close your gaps. We’ll order them so the biggest gap comes first.</p>
         <Button asChild size="lg" className="mt-2"><Link href={gaps[0] ? `/resources?gap=${gaps[0]}` : "/resources"}>Browse resources<ArrowRight data-icon="inline-end" /></Link></Button>
-        {canSuggest && !suggesting && <button type="button" onClick={() => setSuggesting(true)}
-          className="min-h-9 text-sm text-muted-foreground underline underline-offset-4 hover:text-foreground">or let us suggest a plan</button>}
+        {canSuggest && hasGaps && !suggesting && <p className="text-sm text-muted-foreground">
+          <button type="button" onClick={() => setSuggesting("top")}
+            className="min-h-9 underline underline-offset-4 hover:text-foreground">or let us suggest a plan</button>
+          {canChoose && <>
+            {", "}
+            <button type="button" onClick={() => setSuggesting("choose")}
+              className="min-h-9 underline underline-offset-4 hover:text-foreground">or choose the gaps to plan for</button>
+          </>}
+        </p>}
       </div>
       : <div className="grid gap-6">
         {plan.actionError && <p role="alert" className="text-sm text-destructive">{plan.actionError}</p>}

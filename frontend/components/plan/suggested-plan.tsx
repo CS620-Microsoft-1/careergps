@@ -2,12 +2,13 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown, CircleCheck, LoaderCircle, Plus, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, CircleCheck, ListChecks, LoaderCircle, Plus, RotateCcw, X } from "lucide-react";
 
 import { RESOURCE_TYPES, ResourceIcon, skillLabel } from "@/components/career/route-parts";
 import { type SuggestedEntries, usePlan } from "@/components/plan/plan-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { GapPicker } from "@/components/plan/gap-picker";
 import { PlanBuilding } from "@/components/plan/plan-building";
 import { streamActionPlanSuggestions } from "@/lib/api/action-plans";
 import { errorMessage } from "@/lib/api/client";
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 import type { ActionPlan, ActionPlanBuildStage, ActionPlanItem, ActionPlanSuggestions, JobFamily, Resource } from "@/types/api";
 
 type State =
+  | { status: "choosing" }
   | { status: "loading"; stages: ActionPlanBuildStage[] }
   | { status: "ready"; suggestions: ActionPlanSuggestions }
   | { status: "error"; message: string };
@@ -34,16 +36,18 @@ const entriesFor = (plan: ActionPlan): SuggestedEntries => ({
  * An optional suggested plan on the Action plan page. It asks the backend once when it opens; nothing in
  * the saved plan changes until the student adds a card or clicks "Add all to my plan".
  * gapOrder: the student's gaps, biggest first (rankGaps), to order the skills strip.
+ * choose: the student first picks the gaps (GapPicker), and the plan is built for those only.
  */
-export function SuggestedPlan({ family, gapOrder, onClose }: {
-  family: JobFamily; gapOrder: string[]; onClose: () => void;
+export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
+  family: JobFamily; gapOrder: string[]; onClose: () => void; choose?: boolean;
 }) {
   const plan = usePlan();
-  const [state, setState] = useState<State>({ status: "loading", stages: [] });
+  const [state, setState] = useState<State>(choose ? { status: "choosing" } : { status: "loading", stages: [] });
+  const [picked, setPicked] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   const controller = useRef<AbortController | null>(null);
 
-  const load = useCallback(() => {
+  const load = useCallback((skillIds?: string[]) => {
     controller.current?.abort();
     const current = new AbortController();
     controller.current = current;
@@ -53,7 +57,8 @@ export function SuggestedPlan({ family, gapOrder, onClose }: {
         setState((previous) => previous.status === "loading" ? { ...previous, stages: [...previous.stages, stage] } : previous);
       }
     };
-    streamActionPlanSuggestions(family, onStage, { signal: current.signal })
+    const options = skillIds ? { mode: "selected" as const, skillIds } : {};
+    streamActionPlanSuggestions(family, onStage, { ...options, signal: current.signal })
       .then((suggestions) => { if (!current.signal.aborted) setState({ status: "ready", suggestions }); })
       .catch((error: unknown) => {
         if (!current.signal.aborted) {
@@ -64,11 +69,19 @@ export function SuggestedPlan({ family, gapOrder, onClose }: {
 
   useEffect(() => {
     // Started after mount, not during render; a cancel or unmount aborts the request.
-    void Promise.resolve().then(load);
+    // A "choose" panel waits for the student's picks instead.
+    if (!choose) void Promise.resolve().then(() => load());
     return () => controller.current?.abort();
-  }, [load]);
+  }, [load, choose]);
 
+  const build = () => load(choose ? picked : undefined);
+  // Back to the picker with the same picks.
+  const changeGaps = () => {
+    controller.current?.abort();
+    setState({ status: "choosing" });
+  };
   const cancel = () => {
+    if (choose) return changeGaps();
     controller.current?.abort();
     onClose();
   };
@@ -90,17 +103,26 @@ export function SuggestedPlan({ family, gapOrder, onClose }: {
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="eyebrow">Suggested plan</p>
-          <h2 id="suggested-plan" className="mt-1 text-section">{suggested ? suggested.title : "A plan for your biggest gaps"}</h2>
+          <h2 id="suggested-plan" className="mt-1 text-section">
+            {suggested ? suggested.title : state.status === "choosing" ? "Choose the gaps to plan for"
+              : choose ? "A plan for the gaps you chose" : "A plan for your biggest gaps"}
+          </h2>
           {suggested && <p className="mt-2 max-w-3xl text-muted-foreground">{suggested.summary}</p>}
         </div>
-        <Button size="icon-sm" variant="ghost" aria-label="Close suggested plan" onClick={cancel}><X /></Button>
+        <Button size="icon-sm" variant="ghost" aria-label="Close suggested plan" onClick={() => { controller.current?.abort(); onClose(); }}><X /></Button>
       </div>
+
+      {state.status === "choosing" && <GapPicker gapOrder={gapOrder} picked={picked} onChange={setPicked}
+        onBuild={build} onDismiss={onClose} />}
 
       {state.status === "loading" && <PlanBuilding stages={state.stages} onCancel={cancel} />}
 
       {state.status === "error" && <div className="mt-6 grid justify-items-start gap-3">
         <p role="alert" className="rounded-xl bg-danger-soft px-4 py-3">{state.message}</p>
-        <Button variant="outline" onClick={load}><RotateCcw data-icon="inline-start" />Try again</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={build}><RotateCcw data-icon="inline-start" />Try again</Button>
+          {choose && <Button variant="ghost" onClick={changeGaps}><ListChecks data-icon="inline-start" />Change gaps</Button>}
+        </div>
       </div>}
 
       {state.status === "ready" && !suggested && <p className="mt-6 rounded-xl bg-sunken px-4 py-3 text-muted-foreground">
@@ -110,7 +132,7 @@ export function SuggestedPlan({ family, gapOrder, onClose }: {
       </p>}
 
       {suggested && state.status === "ready" && <>
-        <SkillsHighlight plan={suggested} uncovered={state.suggestions.uncovered_skill_ids} gapOrder={gapOrder} />
+        <SkillsHighlight plan={suggested} uncovered={state.suggestions.uncovered_skill_ids} gapOrder={gapOrder} chosen={choose} />
         {plan.actionError && <p role="alert" className="mt-4 text-sm text-destructive">{plan.actionError}</p>}
         {/* One column: the main path, then what runs alongside it. */}
         <div className="mt-8 grid gap-8">
@@ -137,6 +159,9 @@ export function SuggestedPlan({ family, gapOrder, onClose }: {
             {state.suggestions.source === "rules" ? "Built from your gap ranking." : "Add the steps you want, or the whole plan."}
           </p>
           <div className="flex flex-wrap gap-2">
+            {choose && <Button variant="ghost" size="lg" onClick={changeGaps} disabled={adding}>
+              <ListChecks data-icon="inline-start" />Change gaps
+            </Button>}
             <Button variant="ghost" size="lg" onClick={onClose} disabled={adding}>Dismiss</Button>
             <Button size="lg" onClick={() => void addAll()} disabled={adding || allInPlan}>
               {adding ? <LoaderCircle data-icon="inline-start" className="motion-safe:animate-spin" />
@@ -153,8 +178,11 @@ export function SuggestedPlan({ family, gapOrder, onClose }: {
 /**
  * The plan's headline: which gaps it closes, in the student's gap order, and how much work it is.
  * Every number is counted from the plan's items or computed by the backend; none comes from the Agent.
+ * chosen: the plan is for the gaps the student picked, so it counts those, not all their gaps.
  */
-function SkillsHighlight({ plan, uncovered, gapOrder }: { plan: ActionPlan; uncovered: string[]; gapOrder: string[] }) {
+function SkillsHighlight({ plan, uncovered, gapOrder, chosen = false }: {
+  plan: ActionPlan; uncovered: string[]; gapOrder: string[]; chosen?: boolean;
+}) {
   const rank = (skill: string) => {
     const index = gapOrder.indexOf(skill);
     return index < 0 ? Number.POSITIVE_INFINITY : index;
@@ -163,10 +191,11 @@ function SkillsHighlight({ plan, uncovered, gapOrder }: { plan: ActionPlan; unco
   const onMainPath = (skill: string) => plan.steps.some((item) => item.skill_ids.includes(skill));
   const covered = new Set(plan.covered_skill_ids);
   // All the student's gaps, as the Gaps page counts them; the plan targets only the biggest ones.
-  const allGaps = Math.max(gapOrder.length, skills.length);
+  // A chosen plan's backend gaps are exactly the picks (covered + uncovered).
+  const allGaps = chosen ? skills.length : Math.max(gapOrder.length, skills.length);
   const others = allGaps - skills.length;
   const stats = [
-    { value: `${covered.size} of ${allGaps}`, label: "gaps covered" },
+    { value: `${covered.size} of ${allGaps}`, label: chosen ? "chosen gaps covered" : "gaps covered" },
     { value: plural(plan.steps.length, "step"), label: plan.alongside.length ? `+ ${plan.alongside.length} alongside` : "" },
     ...(plan.project_hours !== null ? [{ value: `≈ ${plan.project_hours} h`, label: "of project work" }] : []),
   ];
