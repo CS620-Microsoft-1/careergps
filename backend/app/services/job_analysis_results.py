@@ -146,9 +146,10 @@ class Plan:
 def plan_batch(rows: Iterable[WindowPosting], *, per_role: int = PER_ROLE) -> Plan:
     """Choose this run's postings. No database: select_batch() supplies the rows.
 
-    Each role gets per_role analyses: postings analyzed at an older text first (to refresh them),
-    then new postings one company at a time, newest first, so a company with many openings can't
-    take the whole budget. An excluded posting is skipped while its text is unchanged.
+    Each role gets per_role analyses: new postings first, one company at a time, newest first, so a
+    company with many openings can't take the whole budget; then, with any budget left, postings
+    analyzed at an older text (boards edit postings often, and refreshing them first starved new
+    ones). An excluded posting is skipped while its text is unchanged.
     """
     plan = Plan()
     holders: dict[str, uuid.UUID] = {}
@@ -168,9 +169,8 @@ def plan_batch(rows: Iterable[WindowPosting], *, per_role: int = PER_ROLE) -> Pl
 
     picked: dict[str, list[tuple[uuid.UUID, str]]] = {}
     for family in sorted(set(candidates) | set(stale)):
-        refresh = sorted(stale[family], key=lambda row: (row.first_seen_at, row.id), reverse=True)[:per_role]
-        picked[family] = [(row.id, family) for row in refresh]
-        remaining = per_role - len(refresh)
+        picked[family] = []
+        remaining = per_role
         rank: Counter = Counter()
         ordered = []
         for row in sorted(candidates[family], key=lambda row: (row.first_seen_at, row.id), reverse=True):
@@ -184,6 +184,8 @@ def plan_batch(rows: Iterable[WindowPosting], *, per_role: int = PER_ROLE) -> Pl
                 picked[family].append((row.id, family))
                 holders[row.dedup_key] = row.id
                 remaining -= 1
+        refresh = sorted(stale[family], key=lambda row: (row.first_seen_at, row.id), reverse=True)[:remaining]
+        picked[family] += [(row.id, family) for row in refresh]
 
     # Alternate roles so a --max-jobs cut stays balanced.
     queues = [picked[family] for family in sorted(picked)]

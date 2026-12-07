@@ -12,7 +12,7 @@ from app.models.audit_log import AuditLog
 from app.services import accounts, agent_calls, audit, job_analysis_results, plans, student_courses
 from app.services.postings import ingest
 from app.services.skill_gaps import run_store
-from scripts import backfill_resume_children, seed_catalog
+from scripts import backfill_resume_children, build_demand_snapshot, seed_catalog
 
 USER = uuid.UUID("11111111-1111-1111-1111-111111111111")
 
@@ -132,7 +132,7 @@ RECORDING = {
     plans.set_status, plans.save_suggested, plans.remove,
     run_store.DbRunStore.create, run_store.DbRunStore.complete,
     ingest.ingest, seed_catalog.seed, backfill_resume_children.backfill,
-    job_analysis_results.record_run,
+    job_analysis_results.record_run, build_demand_snapshot.save,
 }
 NOT_RECORDING = {
     "AccountService.end_reads": "commits a read-only transaction",

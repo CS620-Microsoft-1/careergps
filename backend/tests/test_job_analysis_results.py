@@ -32,11 +32,12 @@ class PlanBatchTests(unittest.TestCase):
         plan = plan_batch([done])
         self.assertEqual(([], Counter({"software_engineer": 1})), (plan.chosen, plan.counts))
 
-    def test_changed_postings_are_refreshed_first_within_the_budget(self) -> None:
+    def test_new_postings_come_before_refreshing_changed_ones(self) -> None:
         changed = posting(analyzed=True, analyzed_hash="old")
         new = posting()
-        plan = plan_batch([new, changed], per_role=1)
-        self.assertEqual([(changed.id, "software_engineer")], plan.chosen)  # the new one waits for the next run
+        self.assertEqual([(new.id, "software_engineer")], plan_batch([new, changed], per_role=1).chosen)
+        # Budget left over refreshes the changed posting.
+        self.assertEqual([new.id, changed.id], [posting_id for posting_id, _ in plan_batch([new, changed], per_role=2).chosen])
 
     def test_failures_and_duplicates_wait_until_their_text_changes(self) -> None:
         excluded = posting(excluded_hash="h1")

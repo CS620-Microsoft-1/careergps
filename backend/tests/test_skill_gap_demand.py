@@ -1,16 +1,8 @@
-"""Offline demand replay tests using fictional postings, not local exports."""
+"""The frozen demand counting rules (scripts/build_demand_snapshot.replay) on fictional postings."""
 from copy import deepcopy
-import json
-from pathlib import Path
-import subprocess
-import sys
-from tempfile import TemporaryDirectory
 import unittest
-from zipfile import ZipFile
 
-from scripts.demand_snapshot import (
-    read_source, replay, snapshot_from_analysis, validate_source, verify_counts,
-)
+from scripts.build_demand_snapshot import replay, snapshot_from_analysis, validate_source
 
 
 def fixture():
@@ -60,8 +52,8 @@ class DemandReplayTests(unittest.TestCase):
         self.assertEqual(skill["required_job_posting_ids"], ["se-1"])
 
     def test_unspecified_separate_and_null_family_excluded(self):
-        self.assertEqual(self.analysis["quality"]["excluded_null_family_postings"], 1)
-        self.assertEqual(self.analysis["quality"]["scoped_postings"], 5)
+        # Five classified postings; the unclassified one is in no role's total.
+        self.assertEqual(5, sum(row["total_job_count"] for row in self.analysis["job_families"]))
         se_sql = next(row for row in self.family("software_engineer")["skills"] if row["skill_id"] == "relational_sql")
         da_sql = next(row for row in self.family("data_analyst")["skills"] if row["skill_id"] == "sql")
         self.assertEqual(se_sql["unspecified_job_count"], 1)
@@ -69,21 +61,21 @@ class DemandReplayTests(unittest.TestCase):
         self.assertEqual(da_sql["required_ratio"], 1)
 
     def test_replay_is_deterministic_except_timestamp(self):
-        again = replay(self.parents, self.qualifications, batch_size=1)
+        again = replay(self.parents, self.qualifications)
         first = deepcopy(self.analysis)
         first.pop("generated_at")
         again.pop("generated_at")
         self.assertEqual(first, again)
 
-    def test_export_does_not_recount_or_change_ratios(self):
+    def test_snapshot_keeps_the_six_counts_per_core_skill(self):
         snapshot = snapshot_from_analysis(self.analysis, source_sha256="fixture-sha")
-        self.assertFalse(snapshot["counts_recomputed"])
-        self.assertEqual(snapshot["source_sha256"], "fixture-sha")
-        verify_counts(self.analysis, snapshot)
-        bad = deepcopy(snapshot)
-        bad["families"]["software_engineer"]["skills"]["programming"]["required_job_count"] += 1
-        with self.assertRaisesRegex(ValueError, "differ"):
-            verify_counts(self.analysis, bad)
+        self.assertEqual(("fixture-sha", self.analysis["fingerprint"]), (snapshot["source_sha256"], snapshot["source_fingerprint"]))
+        family = self.family("software_engineer")
+        self.assertEqual(family["total_job_count"], snapshot["families"]["software_engineer"]["total_job_count"])
+        skill = family["skills"][0]
+        self.assertEqual({key: skill[key] for key in ("required_job_count", "required_ratio")},
+                         {key: snapshot["families"]["software_engineer"]["skills"][skill["skill_id"]][key]
+                          for key in ("required_job_count", "required_ratio")})
 
     def test_invalid_parent_and_foreign_key_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "unique"):
@@ -92,33 +84,6 @@ class DemandReplayTests(unittest.TestCase):
         bad[0]["job_posting_id"] = "missing"
         with self.assertRaisesRegex(ValueError, "reference"):
             validate_source(self.parents, bad)
-
-    def test_zip_reader_uses_only_required_named_tables(self):
-        with TemporaryDirectory() as temporary:
-            path = Path(temporary) / "source.zip"
-            with ZipFile(path, "w") as archive:
-                archive.writestr("tables/job_postings_analyses.json", json.dumps(self.parents))
-                archive.writestr("tables/job_analysis_qualifications.json", json.dumps(self.qualifications))
-                archive.writestr("tables/job_analysis_conditions.json", "[]")
-            parents, qualifications, source = read_source(source_zip=path)
-            self.assertEqual(parents, self.parents)
-            self.assertEqual(qualifications, self.qualifications)
-            self.assertEqual(source["source_kind"], "six_table_zip")
-
-    def test_cli_writes_new_directory_and_never_overwrites(self):
-        with TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            parents_path, qualifications_path = root / "parents.json", root / "qualifications.json"
-            parents_path.write_text(json.dumps(self.parents), encoding="utf-8")
-            qualifications_path.write_text(json.dumps(self.qualifications), encoding="utf-8")
-            command = [sys.executable, "-m", "scripts.demand_snapshot", "replay", "--postings", str(parents_path),
-                       "--qualifications", str(qualifications_path), "--output", str(root / "out"), "--batch-size", "1"]
-            result = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((root / "out/software_engineer/batches/batch_0001.json").is_file())
-            self.assertTrue((root / "out/demand_analysis.json").is_file())
-            repeated = subprocess.run(command, cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
-            self.assertNotEqual(repeated.returncode, 0)
 
 
 if __name__ == "__main__":

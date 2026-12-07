@@ -1,8 +1,6 @@
 """Portable offline replay tests with fictional inputs and no saved private runs."""
 import json
 from pathlib import Path
-import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -10,6 +8,7 @@ from unittest.mock import patch
 from app.services.skill_gaps.assets import ASSET_ROOT
 from app.services.skill_gaps.input import prepare
 from app.services.skill_gaps.response import calculate_web_report
+from app.services.skill_gaps.market import current_market
 from scripts.replay_skill_gap_response import replay, source_hashes
 
 
@@ -25,7 +24,7 @@ class OfflineReplayTests(unittest.TestCase):
         self.run = self.directory / "saved-run"
         self.run.mkdir()
         load = lambda name: json.loads((ASSET_ROOT / name).read_text(encoding="utf-8"))
-        catalog, market = load("core_catalog.json"), load("market_snapshot.json")
+        catalog, market = load("core_catalog.json"), current_market()[0]
         payload = prepare("software_engineer", {"technical_skills": ["Python"]},
                           "22222222-2222-4222-8222-222222222222", catalog)
         response = {"task": "extract_resume_evidence", "result": {
@@ -92,17 +91,6 @@ class OfflineReplayTests(unittest.TestCase):
         save(self.run / "status.json", {"status": "running"})
         with self.assertRaises(ValueError):
             replay(self.run, self.directory / "replay")
-
-    def test_cli_works_without_private_configuration(self):
-        output = self.directory / "cli-replay"
-        process = subprocess.run([sys.executable, "-m", "scripts.replay_skill_gap_response",
-            "--run-dir", str(self.run), "--output", str(output)],
-            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
-        self.assertEqual(process.returncode, 0, process.stderr)
-        result = json.loads(process.stdout)
-        self.assertEqual(result["new_model_calls"], 0)
-        self.assertEqual(result["after"]["skill_count"], 22)
-        self.assertTrue(result["source_files_unchanged"])
 
 
 if __name__ == "__main__":

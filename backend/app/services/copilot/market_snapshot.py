@@ -1,4 +1,4 @@
-"""Query the fixed role demand snapshot that powers Destinations and skill-gap demand weights."""
+"""Query the role demand snapshot (rebuilt weekly) that powers Destinations and skill-gap demand weights."""
 from fastapi import HTTPException
 
 from app.core.options import JOB_FAMILY_BY_ROLE
@@ -6,6 +6,7 @@ from app.schemas.copilot_jobs import MarketSnapshotQuery
 from app.schemas.skill_gap_web import MarketDemandSkill, MarketDemandSnapshot
 from app.services.copilot.catalog_names import lookup_key
 from app.services.skill_gaps import market
+from app.services.skill_gaps.assets import ASSET_ROOT
 from app.services.skill_gaps.storage import load
 
 
@@ -66,14 +67,14 @@ def _role_result(snapshot: MarketDemandSnapshot, modules: list[dict], args: Mark
 def query_market_snapshot(args: MarketSnapshotQuery) -> dict:
     """Return each role's own denominator; no posting-level, geographic or current-vacancy data."""
     result = {
-        "scope": "CareerGPS fixed role demand snapshot", "metric": args.metric,
+        "scope": "CareerGPS role demand snapshot (rebuilt weekly)", "metric": args.metric,
         "numerator_definition": "required + preferred_only" if args.metric == "demand" else args.metric,
-        "denominator_definition": "all postings in this role's fixed sample",
+        "denominator_definition": "all postings in this role's sample",
         "requested_skills": args.skills, "offset_per_role": args.offset, "limit_per_role": args.limit,
     }
     roles = []
     try:
-        catalog = load(market.SNAPSHOT_ROOT / "core_catalog.json")["families"]
+        catalog = load(ASSET_ROOT / "core_catalog.json")["families"]
         for role_name, family in JOB_FAMILY_BY_ROLE.items():
             if args.roles and family not in args.roles:
                 continue
@@ -88,6 +89,6 @@ def query_market_snapshot(args: MarketSnapshotQuery) -> dict:
                 raise ValueError("Inconsistent snapshot across roles")
             role = _role_result(snapshot, catalog[family]["modules"], args)
             roles.append({"role_name": role_name, **role})
-    except (OSError, ValueError, KeyError, TypeError):
+    except (market.MarketDataUnavailable, OSError, ValueError, KeyError, TypeError):
         raise HTTPException(503, "The saved CareerGPS market snapshot is unavailable.") from None
     return {**result, "roles": roles}
