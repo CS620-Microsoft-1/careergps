@@ -72,7 +72,7 @@ function HomeReady({ entering }: { entering: boolean }) {
           </div>
         </section>
 
-        <NextTurn next={ordered.ahead[0] ?? ordered.alongside[0] ?? null} topGap={gaps[0]?.skill_id ?? null} />
+        <NextTurn next={ordered.ahead[0] ?? ordered.alongside[0] ?? null} completed={ordered.done.length} topGap={gaps[0]?.skill_id ?? null} />
       </div>
 
       <section aria-labelledby="gaps" className="grid gap-6 rounded-2xl border border-border bg-card p-6 shadow-card sm:p-8">
@@ -122,7 +122,7 @@ function RouteTrack({ value, start, goal }: { value: number; start: string; goal
   );
 }
 
-function NextTurn({ next, topGap }: { next: PlanStep | null; topGap: string | null }) {
+function NextTurn({ next, completed, topGap }: { next: PlanStep | null; completed: number; topGap: string | null }) {
   const plan = usePlan();
   // Only when the plan was still loading as the card appeared: its content fades in instead of popping.
   const [waited] = useState(plan.status === "loading");
@@ -143,6 +143,10 @@ function NextTurn({ next, topGap }: { next: PlanStep | null; topGap: string | nu
             </Button>
             <Link href="/plan" className="font-bold hover:underline">See action plan</Link>
           </div>
+        </div> : completed > 0 ? <div className={body}>
+          <h2 id="next" className="text-[2rem]/11 font-bold tracking-[-0.01em]">Every saved step is done</h2>
+          <p className="text-lg/7.5 text-muted-foreground">Nice work! Review your progress or add more resources to keep building your skills.</p>
+          <div className="mt-auto pt-2"><Button asChild size="lg"><Link href="/plan">See action plan<ArrowRight data-icon="inline-end" /></Link></Button></div>
         </div> : <div className={body}>
           <h2 id="next" className="text-[2rem]/11 font-bold tracking-[-0.01em]">Your plan is empty</h2>
           <p className="text-lg/7.5 text-muted-foreground">
