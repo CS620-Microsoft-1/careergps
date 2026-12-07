@@ -59,7 +59,7 @@ POST /skill-gaps/runs                         backend/app/api/routes/skill_gaps.
 ```
 
 - Instructions: `backend/app/prompts/skill_gaps/Instructions.md`. Schema: `build_schema()` in `services/skill_gaps/schema.py`.
-  Assets: `services/skill_gaps/data/` (`core_catalog.json`, `market_snapshot.json`, `response-format.json`).
+  Assets: `services/skill_gaps/data/` (`core_catalog.json`, `response-format.json`); market demand now comes from `market_demand_snapshots`.
 - Settings: `SkillGapSettings` in `backend/app/core/config.py` (`SKILL_GAP_FOUNDRY_PROJECT_ENDPOINT`,
   `SKILL_GAP_FOUNDRY_AGENT_NAME` in `backend/.env`). **Never print `.env`.**
 - Offline re-scoring of a saved response: `backend/scripts/replay_skill_gap_response.py`.

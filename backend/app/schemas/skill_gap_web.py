@@ -72,4 +72,4 @@ class MarketDemandSnapshot(BaseModel):
     skills: list[MarketDemandSkill]
     responsibilities_available: Literal[False] = False
     common_responsibilities: list[str] = Field(default_factory=list, max_length=0)
-    database_used: bool = False  # True when read from market_demand_snapshots
+    database_used: Literal[True] = True  # read from market_demand_snapshots

@@ -116,7 +116,7 @@ Windows setup, Foundry access, and troubleshooting are covered in the [backend R
 | File | Variable | Purpose |
 | --- | --- | --- |
 | `backend/.env` | `DATABASE_URL` | Supabase PostgreSQL connection (transaction pooler, port 6543) |
-| | `MIGRATION_DATABASE_URL` | Session pooler (port 5432) for Alembic; database owner only |
+| | `MIGRATION_DATABASE_URL` | Session pooler (port 5432) for Alembic; used by the deploy (`BACKEND_ENV`) |
 | | `CORS_ORIGINS` | Frontend origins allowed to call the API (never `*`) |
 | | `SUPABASE_URL` | Supabase project, used to verify login tokens |
 | | `FOUNDRY_PROJECT_ENDPOINT`, `FOUNDRY_AGENT_NAME` | Résumé classification Agent |
@@ -149,15 +149,17 @@ python -m scripts.probe_boards             # find job boards for companies in da
 ```
 
 Job-description extraction (`scripts.job_posting_analysis_worker`) and market demand snapshots
-(`scripts.demand_snapshot`) are covered in the [backend README](backend/README.md#job-posting-analysis) and
-[docs/testing/SKILL_GAP_DEMAND_SOURCE.md](docs/testing/SKILL_GAP_DEMAND_SOURCE.md).
+(`scripts.build_demand_snapshot`) run weekly after the ingest; see the
+[backend README](backend/README.md#job-posting-analysis).
 
 ## Contributing
 
 - Branch off `dev` and open pull requests into `dev`. `main` is the release branch.
 - Use Conventional Commits with a scope, for example `feat(backend): ...`, `fix(frontend): ...`, `docs: ...`.
 - **Database changes only go through Alembic migrations.** Never edit an applied migration. Enable row-level
-  security on every new table. Only the database owner applies migrations to the shared database, after merge.
+  security on every new table. The deploy applies migrations to the shared database after a merge to `dev`;
+  never run `alembic upgrade` against it yourself (try migrations on a local Postgres). If CI reports multiple
+  heads, set your migration's `down_revision` to the newest migration on `dev`.
 - Frontend screens must work from 320px to 2560px wide and with a larger browser font. See the responsive rules in
   the [frontend README](frontend/README.md#responsive-rules).
 
@@ -168,6 +170,5 @@ Job-description extraction (`scripts.job_posting_analysis_worker`) and market de
 - [Architecture decision records](docs/decisions/)
 - [Sign-up and login spec](docs/specs/SPEC-001-signup-and-login.md)
 - [Supabase database test plan](docs/testing/SUPABASE_DATABASE_TEST_PLAN.md)
-- [Skill gaps: local web test](docs/testing/SKILL_GAP_WEB_LOCAL.md) and
-  [demand source](docs/testing/SKILL_GAP_DEMAND_SOURCE.md)
+- [Skill gaps: local web test](docs/testing/SKILL_GAP_WEB_LOCAL.md)
 - [Résumé classifier prompt](docs/resume-classifier-agent-prompt.md)

@@ -1,9 +1,9 @@
 """Market demand snapshots computed from the job analysis tables (migration b6a6dbe64b1f). Named
 MarketDemandRecord because app.schemas.skill_gap_web.MarketDemandSnapshot is the API shape.
 
-snapshot has the shape of app/services/skill_gaps/data/market_snapshot.json and provenance the shape of
-market_provenance.json; the API reads the newest row (app/services/skill_gaps/market.py) and falls back
-to those files while the table is empty. Rows are written by scripts/build_demand_snapshot.py.
+snapshot holds the six counts/ratios per core skill and role (tests/fixtures/market_snapshot.json shows
+the shape), provenance the sample's description, window and company coverage. The API reads the newest
+row (app/services/skill_gaps/market.py). Rows are written by scripts/build_demand_snapshot.py.
 """
 import uuid
 from datetime import datetime

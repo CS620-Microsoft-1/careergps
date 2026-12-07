@@ -1,21 +1,25 @@
 """Compute skill demand per role from the newest analyzed postings and save it as a new market snapshot.
 
-Run from backend/ (weekly after the job analysis: .github/workflows/ingest-postings.yml):
+Run from backend/ weekly after the job analysis (.github/workflows/ingest-postings.yml) and on every deploy
+(deploy/azure.sh), so a snapshot always exists:
     python -m scripts.build_demand_snapshot             # save a new snapshot if the sample changed
     python -m scripts.build_demand_snapshot --dry-run   # print the sample and changes; write nothing
 
 Each role uses up to --per-role analyzed postings (all of them when it has fewer), companies taking
 turns newest first: every company's newest posting, then every company's second newest, and so on. A
 weekly ingest adds its postings in one batch, ordered by company, so plain "newest" would sample only
-the last few companies of that batch. They are counted with the frozen rules of scripts/demand_snapshot.replay: the same counting that made
-the shipped market_snapshot.json. A role with fewer than --min-postings analyzed postings stops the
-run, so a thin sample never replaces the numbers students see. The API reads the newest snapshot
-(app/services/skill_gaps/market.py) within a few minutes.
+the last few companies of that batch. They are counted with the frozen rules in scripts/demand_rules
+(replay below). A role with fewer than --min-postings analyzed postings stops the run, so a thin sample
+never replaces the numbers students see. The API reads the newest snapshot within a few minutes
+(app/services/skill_gaps/market.py).
 """
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
+from collections import defaultdict
+from datetime import datetime, timezone
+import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -27,11 +31,74 @@ from sqlalchemy.orm import Session  # noqa: E402
 
 from app.models import JobAnalysisQualification, JobPosting, JobPostingAnalysis, MarketDemandRecord  # noqa: E402
 from app.services import audit  # noqa: E402
-from scripts.demand_rules.taxonomy import CATALOG  # noqa: E402
-from scripts.demand_snapshot import canonical_digest, replay, snapshot_from_analysis  # noqa: E402
+from scripts.demand_rules.compact import Engine, aggregate_compact, posting  # noqa: E402
+from scripts.demand_rules.fine import LEVELS  # noqa: E402
+from scripts.demand_rules.taxonomy import CATALOG, VERSION  # noqa: E402
 
 PER_ROLE = 400  # about ±5 points on a demand percentage
 MIN_POSTINGS = 50
+COUNT_FIELDS = (
+    "required_job_count", "preferred_only_job_count", "unspecified_job_count",
+    "required_ratio", "preferred_only_ratio", "unspecified_ratio",
+)
+RULE_ROOT = BACKEND_ROOT / "scripts" / "demand_rules"
+
+
+def canonical_digest(value) -> str:
+    raw = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def validate_source(parents: list[dict], qualifications: list[dict]):
+    parent = {}
+    for row in parents:
+        pid = row.get("job_posting_id")
+        if not isinstance(pid, str) or not pid or pid in parent:
+            raise ValueError("Parent posting IDs must be unique nonempty strings.")
+        if row.get("job_family") not in (*CATALOG, None):
+            raise ValueError(f"Unknown job family for posting {pid}.")
+        parent[pid] = row
+    by_job = defaultdict(list)
+    for index, row in enumerate(qualifications):
+        pid = row.get("job_posting_id")
+        if pid not in parent or row.get("level") not in LEVELS:
+            raise ValueError(f"Invalid posting reference or qualification level at row {index}.")
+        if not isinstance(row.get("value"), str) or not isinstance(row.get("position"), int):
+            raise ValueError(f"Qualification row {index} needs text and an integer position.")
+        by_job[pid].append((index, row))
+    return parent, by_job
+
+
+def replay(parents: list[dict], qualifications: list[dict], *, source: dict | None = None) -> dict:
+    """Count each posting once per core skill, with required > preferred > unspecified. No model calls."""
+    parent, by_job = validate_source(parents, qualifications)
+    engine = Engine(json.loads((RULE_ROOT / "base_catalog.json").read_text(encoding="utf-8")))
+    rules = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(RULE_ROOT.iterdir())
+             if path.suffix in (".py", ".json")}
+    source = source or {"source_kind": "in_memory", "input_sha256": canonical_digest([parents, qualifications])}
+    families = []
+    for family in CATALOG:
+        ids = sorted(pid for pid, row in parent.items() if row.get("job_family") == family)
+        families.append(aggregate_compact(family, [posting(engine, family, pid, by_job.get(pid, [])) for pid in ids]))
+    return {"analysis_version": VERSION, "generated_at": datetime.now(timezone.utc).isoformat(),
+            "fingerprint": canonical_digest({"analysis_version": VERSION, "rules": rules, "source": source}),
+            "job_families": families}
+
+
+def snapshot_from_analysis(analysis: dict, *, source_sha256: str) -> dict:
+    """The six counts/ratios per core skill, in the shape every snapshot is read in."""
+    snapshot = {"source_analysis_version": analysis["analysis_version"], "source_fingerprint": analysis["fingerprint"],
+                "source_status": "computed", "source_sha256": source_sha256, "families": {}}
+    for row in analysis["job_families"]:
+        family = row["job_family"]
+        expected = {skill["skill_id"] for module in CATALOG[family] for skill in module["skills"]}
+        if {skill["skill_id"] for skill in row["skills"]} != expected:
+            raise ValueError(f"Core skill IDs do not match the fixed catalog for {family}.")
+        snapshot["families"][family] = {
+            "total_job_count": row["total_job_count"],
+            "skills": {skill["skill_id"]: {key: skill[key] for key in COUNT_FIELDS} for skill in row["skills"]},
+        }
+    return snapshot
 
 
 def _window(start: datetime, end: datetime) -> str:
@@ -68,7 +135,6 @@ def build(session: Session, *, per_role: int = PER_ROLE, min_postings: int = MIN
                                                        for _, row in sampled))}
     analysis = replay(parents, qualifications, source=source)
     snapshot = snapshot_from_analysis(analysis, source_sha256=source["sample_sha256"])
-    snapshot["counts_recomputed"] = True
 
     seen = [row.first_seen_at for _, row in sampled]
     provenance = {
@@ -122,13 +188,16 @@ def main(argv=None) -> int:
         parser.error("--per-role and --min-postings must be positive")
 
     from app.db.session import SessionLocal
-    from app.services.skill_gaps.market import current_market
+    from app.services.skill_gaps.market import MarketDataUnavailable, current_market
 
     try:
         with SessionLocal() as session:
             fingerprint, snapshot, provenance = build(session, per_role=args.per_role, min_postings=args.min_postings)
             print(f"Sample: {provenance['posting_window']}; fingerprint {fingerprint[:12]}")
-            print(_changes(current_market()[0], snapshot))
+            try:
+                print(_changes(current_market()[0], snapshot))
+            except MarketDataUnavailable:
+                print("  (no earlier snapshot to compare with)")
             if args.dry_run:
                 print("Dry run: nothing saved.")
                 return 0

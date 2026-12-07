@@ -207,7 +207,7 @@ Copy `.env.example` to `.env` and replace every placeholder locally:
 | Variable | Used by | Required value |
 |---|---|---|
 | `DATABASE_URL` | Existing CareerGPS database features | Shared Supabase connection string, transaction pooler (port 6543) |
-| `MIGRATION_DATABASE_URL` | Alembic, database owner only | Same database through the session pooler (port 5432) |
+| `MIGRATION_DATABASE_URL` | Alembic, run by the deploy | Same database through the session pooler (port 5432) |
 | `CORS_ORIGINS` | Browser access to FastAPI | Frontend origins, normally `http://localhost:3000` |
 | `FOUNDRY_PROJECT_ENDPOINT` | Résumé classification | The existing Foundry Project endpoint |
 | `FOUNDRY_AGENT_NAME` | Résumé classification | The existing résumé Agent name |
@@ -805,11 +805,11 @@ then `python -m scripts.job_posting_analysis_worker --sample`, which:
    and records one `job_analysis.ran` audit row with the counts.
 
 A last workflow job, `python -m scripts.build_demand_snapshot`, recounts skill demand from up to 400
-analyzed postings per role (companies taking turns, newest first) with the same frozen rules that
-made `market_snapshot.json` (`scripts/demand_snapshot.replay`), and saves it to
-`market_demand_snapshots` when the sample changed. The API serves the newest snapshot within five
-minutes (`app/services/skill_gaps/market.py`) and falls back to the shipped files while the table is
-empty or unreachable. Each skill-gap run records the snapshot it was scored with
+analyzed postings per role (companies taking turns, newest first) with the frozen rules in
+`scripts/demand_rules`, and saves it to `market_demand_snapshots` when the sample changed. Every
+deploy also builds one, so a snapshot always exists. The API serves the newest snapshot within five
+minutes (`app/services/skill_gaps/market.py`) and keeps serving the last one it read if the database
+is briefly unreachable. Each skill-gap run records the snapshot it was scored with
 (`demand_snapshot_fingerprint`); a new snapshot does not invalidate saved runs. `--dry-run` prints
 the sample and the biggest changes without saving.
 
@@ -825,10 +825,8 @@ version. Company/title/department use source values, while per-item compensation
 currency and period; the five corresponding Agent scalar fields are omitted from the relational
 projection. Agent-only enrichment and exact salary summaries remain in the complete local JSON.
 The Agent still returns exactly 28 fields. See [JPA storage schema](../docs/decisions/JPA-STORAGE-SCHEMA.md)
-for field mapping, constraints, query examples and offline verification. This does **not**
-activate PostgreSQL result saving: the API/worker still uses local SQLite and JSON, and the
-reserved save function still refuses remote writes. Only the database owner applies the
-migration after review and merge; no migration or backfill runs at application startup.
+for field mapping, constraints, query examples and offline verification. The pipeline saves validated
+results to these tables (see "Database results and the weekly run" below).
 
 ### Analyze one posting through HTTP
 
@@ -1332,8 +1330,7 @@ and starts Skill Gap analysis. The authenticated backend reads the user's active
 `resumes.confirmed_data`; the normal API stores runs and reports in PostgreSQL,
 with branch artifacts and caches in local run folders. The normal
 `app.main` entry point serves these endpoints. See the
-[setup, usage and offline tests](../docs/testing/SKILL_GAP_WEB_LOCAL.md) and
-[demand snapshot provenance](../docs/testing/SKILL_GAP_DEMAND_SOURCE.md).
+[setup, usage and offline tests](../docs/testing/SKILL_GAP_WEB_LOCAL.md).
 
 ### Choose a scoring workflow
 

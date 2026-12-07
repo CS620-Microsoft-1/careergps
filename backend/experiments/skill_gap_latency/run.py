@@ -21,6 +21,7 @@ import threading
 import time
 
 from app.services.skill_gaps.assets import ASSET_ROOT
+from app.services.skill_gaps.market import current_market
 from app.services.skill_gaps.input import prepare
 from app.services.skill_gaps.response import calculate_web_report
 from app.services.skill_gaps.storage import load, save_json
@@ -189,7 +190,7 @@ def append_row(path, row):
 def run(config, resumes, repeats, *, invoke, results=RESULTS, runs_root=RUNS, max_calls=None,
         score=calculate_web_report, log=print, start_round=1):
     catalog = load(ASSET_ROOT / "core_catalog.json")
-    market = load(ASSET_ROOT / "market_snapshot.json")
+    market = current_market()[0]
     plan = schedule(resumes, repeats, start_round)
     if max_calls is not None:
         plan = plan[:max_calls]

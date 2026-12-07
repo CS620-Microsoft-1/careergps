@@ -53,7 +53,7 @@ class DemandSnapshotPostgresTests(unittest.TestCase):
         with self.engine.begin() as connection:
             connection.execute(text("TRUNCATE job_postings, market_demand_snapshots, audit_log CASCADE"))
         self.counter = 0
-        self.addCleanup(market.use_files)
+        self.addCleanup(market.use_snapshot, *market.current_market())
 
     def add(self, family="software_engineer", *, company="acme", minutes_ago=0, requirement="Python") -> uuid.UUID:
         """One analyzed posting with one required qualification."""
@@ -92,7 +92,6 @@ class DemandSnapshotPostgresTests(unittest.TestCase):
         self.assertEqual(3, snapshot["families"]["software_engineer"]["total_job_count"])
         # Plain "newest" would take three from big; turns take big, software_engineer-0 and small.
         self.assertEqual(3, provenance["company_coverage"]["software_engineer"])
-        self.assertTrue(snapshot["counts_recomputed"])
         self.assertTrue(provenance["posting_window"].startswith("first seen "))
 
     def test_a_thin_role_stops_the_build(self) -> None:
@@ -111,15 +110,16 @@ class DemandSnapshotPostgresTests(unittest.TestCase):
             self.assertEqual(2, session.scalar(select(func.count()).select_from(MarketDemandRecord)))
             self.assertEqual(2, session.scalar(text("SELECT count(*) FROM audit_log WHERE action = 'demand.snapshot_built'")))
 
-    def test_the_api_reads_the_newest_snapshot_and_falls_back_to_the_file(self) -> None:
-        market.use_files(False)
+    def test_the_api_reads_the_newest_snapshot(self) -> None:
+        market.use_snapshot(None)
         with patch("app.db.session.SessionLocal", self.Session):
-            self.assertFalse(market.current_market()[2])  # empty table: the shipped file
+            with self.assertRaises(market.MarketDataUnavailable):  # empty table
+                market.current_market()
             self.fill()
             with self.Session() as session:
                 fingerprint, snapshot, provenance = builder.build(session, min_postings=1)
                 builder.save(session, fingerprint, snapshot, provenance)
-            market.use_files(False)  # clears the cache
+            market.use_snapshot(None)  # clears the cache
             demand = market.get_market_demand("software_engineer")
         self.assertEqual((True, 3, fingerprint), (demand["database_used"], demand["sample_size"],
                                                    demand["snapshot_fingerprint"]))

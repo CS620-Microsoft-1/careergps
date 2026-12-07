@@ -13,7 +13,7 @@ from app.models import User
 from app.schemas.resume import ResumeClassification
 from app.schemas.skill_gap_web import JobFamily, MarketDemandSnapshot, SkillGapRun, SkillGapRunRequest
 from app.services.accounts import AccountService, role_family
-from app.services.skill_gaps.market import get_market_demand
+from app.services.skill_gaps.market import MarketDataUnavailable, get_market_demand
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
 from app.services.skill_gaps.transport import SkillGapConfigurationError
 
@@ -52,7 +52,7 @@ def market_demand(family: JobFamily, user: AuthenticatedUser = Depends(get_curre
     """Not user-specific, so onboarding can show it before the account row exists."""
     try:
         return MarketDemandSnapshot.model_validate(get_market_demand(family))
-    except (OSError, ValueError, KeyError, TypeError):
+    except (MarketDataUnavailable, ValueError, KeyError, TypeError):
         raise HTTPException(status_code=503, detail="The market demand snapshot is unavailable") from None
 
 

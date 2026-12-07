@@ -10,6 +10,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from app.services.skill_gaps import scoring_math
 from app.services.skill_gaps.scoring import calculate
 from app.services.skill_gaps.sources import build_index, build_sources
+from app.services.skill_gaps.market import current_market
 
 
 FAMILY = "software_engineer"
@@ -169,7 +170,7 @@ class StorageAndProvenanceTests(unittest.TestCase):
         from app.services.skill_gaps.assets import ASSET_ROOT
         from app.services.skill_gaps.market import get_market_demand
 
-        stored = json.loads((ASSET_ROOT / "market_snapshot.json").read_text(encoding="utf-8"))
+        stored = current_market()[0]
         for family, expected_skills, companies in [
             ("software_engineer", 22, 45), ("data_analyst", 18, 37), ("ai_engineer", 23, 43),
         ]:

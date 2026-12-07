@@ -1,7 +1,7 @@
 """Recalculate a completed saved response offline, without replacing its run.
 
-Only local JSON and versioned assets are read. This module does not import the
-Agent transport, queue, account service, or database configuration.
+Reads the saved run's local JSON, the versioned assets, and the current market demand snapshot
+(market_demand_snapshots). It does not import the Agent transport, queue or account service.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 import time
 
 from app.services.skill_gaps.assets import ASSET_ROOT
+from app.services.skill_gaps.market import current_market
 from app.services.skill_gaps.response import calculate_web_report
 
 
@@ -70,14 +71,14 @@ def replay(run_directory: Path, output_directory: Path) -> dict:
     family = payload["job_family"]
     if payload.get("task") != "extract_resume_evidence" or before["job_family"] != family:
         raise ValueError("The saved input and report must describe the same evidence task and job family.")
-    catalog, market = [load(ASSET_ROOT / name) for name in ("core_catalog.json", "market_snapshot.json")]
+    catalog, market = load(ASSET_ROOT / "core_catalog.json"), current_market()[0]
     old_rows = {row["skill_id"]: row for row in before["skills"]}
     expected_ids = {skill["skill_id"] for module in catalog["families"][family]["modules"] for skill in module["skills"]}
     if len(old_rows) != len(before["skills"]) or set(old_rows) != expected_ids:
         raise ValueError("The saved report's skill IDs must match the current catalog.")
-    current_market = market["families"][family]
+    family_market = market["families"][family]
     for skill_id, row in old_rows.items():
-        demand = {**current_market["skills"][skill_id], "N": current_market["total_job_count"]}
+        demand = {**family_market["skills"][skill_id], "N": family_market["total_job_count"]}
         if row["demand"] != demand:
             raise ValueError("Demand changed since the saved run; this reference-only replay is refused.")
     started = time.perf_counter()
@@ -109,7 +110,8 @@ def replay(run_directory: Path, output_directory: Path) -> dict:
         "response_processing_version": after["response_processing"]["version"],
         "source_file_hashes_before": original_hashes,
         "asset_hashes": {name: digest(ASSET_ROOT / name) for name in
-            ("core_catalog.json", "market_snapshot.json", "scoring_policy.json", "response-format.json")},
+            ("core_catalog.json", "scoring_policy.json", "response-format.json")},
+        "demand_snapshot_fingerprint": market["source_fingerprint"],
         "processing_code_sha256": {name: digest(ASSET_ROOT.parent / name) for name in
             ("response.py", "reference_alignment.py", "scoring.py", "evidence_scoring.py",
              "scoring_math.py", "validation.py", "sources.py")},
