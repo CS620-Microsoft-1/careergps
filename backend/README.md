@@ -975,6 +975,17 @@ The unrelated existing résumé tests are unchanged.
 - A student keeps every résumé version. `destinations` has one row per (user, role) with the
   `resume_id` that role is matched against; several roles can use the same résumé, and a résumé in
   use can't be deleted. `users.target_role` selects the destination the app shows.
+- `GET /me/resume?job_family=ai_engineer` is the existing read-only endpoint for the confirmed
+  résumé used by that direction. The bearer token identifies the account; the backend resolves
+  `destinations(user_id, job_family)` and checks ownership of the referenced résumé. The response's
+  `classification` is validated from `resumes.confirmed_data`, not from browser data, derived
+  child tables or a local skill-gap report. It needs no analysis report and calls no Agent.
+  A missing/invalid token returns 401, an account without onboarding returns 403, and a missing
+  or inaccessible résumé returns 404. An omitted `job_family` uses the account's target role;
+  callers testing another selected direction must pass it explicitly.
+  Run `python -m unittest tests.test_me -v` for authentication, direction and ownership coverage.
+  Those tests use synthetic data; checking a real Supabase record is a separate read-only
+  comparison. Never run `test_accounts_postgres` against Supabase: it requires a disposable DB.
 - The `users.id → auth.users` foreign key exists only in the migration; `migrations/env.py` stops
   autogenerate from proposing to drop it. It also never proposes dropping a table that has no model:
   write table drops by hand.
@@ -1496,3 +1507,159 @@ the total reported by `unittest` includes skipped tests.
 | Azure authentication failed                          | Run `az login`, select the correct account and restart the backend       |
 | Foundry request returns 403                          | Ask an administrator to assign Foundry Agent Consumer or Foundry User   |
 | Foundry Agent returned an invalid result             | Synchronize the checked-in Agent prompt and retry with the same résumé   |
+
+
+## Copilot
+
+One pinned `orchestrator-chatbot` answers questions about CareerGPS, job searches and learning.
+It uses the bundled product guide for UI steps and the user's supplied context for general advice.
+It can search the public resource catalog, count and group matches, and compare named entries.
+It can also query collected job postings, inspect saved job analyses and compare skill demand
+across the three career directions in the saved market snapshot.
+When a question needs personal saved facts, it can read the confirmed resume, the selected
+skill-gap report or the saved Action plan for the active role. Replies can cite those facts
+and then suggest a next step. Users run analyses and save items through the corresponding
+product pages.
+
+### Configuration
+
+Set `ORCHESTRATOR_FOUNDRY_PROJECT_ENDPOINT`, `ORCHESTRATOR_FOUNDRY_AGENT_NAME`, a concrete
+`ORCHESTRATOR_FOUNDRY_AGENT_VERSION`, and `COPILOT_READONLY_ENABLED=true` in private `.env`.
+The enable flag defaults to false. The versioned Agent instructions combine
+[answering rules](app/prompts/copilot/Instructions.md) and the
+[product guide](app/prompts/copilot/ProductGuide.md). Both ship with the backend image.
+
+Preview the definition without cloud access:
+
+```sh
+.venv/bin/python -B -m scripts.setup_copilot_agent --model gpt-6-luna --dry-run
+```
+
+To roll out new rules or guide content, synchronize the definition of the same Agent using
+the setup command without `--dry-run`. Set `ORCHESTRATOR_FOUNDRY_AGENT_VERSION` to the version
+the script reports and restart the backend with the matching code. Every chat turn checks the
+pinned instructions, tools and output schema before inference. A definition mismatch returns HTTP 503.
+
+### Authentication and data access
+
+Copilot uses the signed-in user's verified bearer token during setup and in the workspace.
+`POST /copilot/chat` accepts the question, bounded recent text history and an optional `jobFamily`.
+With no direction, product, career and learning questions work before onboarding creates a profile.
+Personal tools are disabled for the turn and the reply has a null `jobFamily`. A request with a
+direction requires the CareerGPS profile and may include a `reportId`. The report ID is only an untrusted selector; the backend independently
+checks its owner, direction, current resume ID and canonical content hash. No browser-supplied
+identity or saved-data payload is accepted. `GET /copilot/capabilities` exposes local enablement
+and binding readiness without a model call. The intermediate `GET /copilot/resume` debugging
+endpoint has been removed; product testing takes place in chat.
+
+Resume and report queries each use a private PostgreSQL transaction set to `READ ONLY`.
+Fixed SELECTs check user, direction and resume ownership. The reader blocks raw SQL, writes,
+locking queries, commit and flush. It rolls back and closes the transaction before model work
+continues.
+
+Catalog tools work during signed-in setup and in the workspace. A public question uses only
+the requested catalog data, including when the user already has a selected destination.
+
+- `query_public_catalog` lists, counts, groups or compares school courses, online courses,
+  certifications, projects and student organizations.
+  It uses the active catalog for school courses, certifications and student organizations,
+  the maintained online course entries, and the project's combined project lists. Filters include
+  type, school, provider, skill, role, search text, level, cost category, maximum hours and credits.
+  The credits filter includes a course with a verified fixed value or range containing
+  the requested value. Free access, free auditing and paid entries have distinct cost categories.
+  Counts cover unique matching entries before pagination. Grouping gives a breakdown by
+  type, school, provider or level. Comparison accepts explicit titles, identifiers, course
+  codes or provider-qualified titles and reports ambiguous matches. A university catalog
+  count describes CareerGPS coverage. The Resources page also applies role relevance,
+  recent teaching terms and the user's display choices.
+- `get_school_course` accepts `school` and `course_code`. It uses the active catalog entry's
+  credits when present. If those are missing, it can return credits from the bundled UW
+  course guide when the stable ID, school and course code match. `credits_source` identifies
+  the guide for attribution. Answers preserve credit ranges and report when neither
+  source supplies a verifiable value.
+- `get_online_course` accepts a course title or a provider followed by the title in `query`.
+  It uses the online course entries from [the Resources catalog](data/resources.yaml).
+  Listed duration, cost and description come from the entry. A shared title can be qualified by provider.
+- `get_certification` accepts a credential name or catalog ID in `query`. Price, fee note
+  and verification date come from the catalog. Role skill tags are CareerGPS mappings.
+  The provider URL points to the credential's own information.
+
+Two additional public tools work without a selected role:
+
+- `query_job_postings` counts, groups and pages stored public postings, inspects one or
+  compares two. A query uses a read-only transaction with a consistent view of the posting
+  rows and their existing analyses. Company, location, working arrangement, recorded status
+  and first-seen time are posting filters. Role, seniority and qualifications come from saved
+  analyses. Detail and comparison reads include up to 8,000 characters of the uniquely
+  matched posting's recorded description, with a truncation flag. Chat can cite duties and
+  requirements stated there even when a saved analysis is missing or outdated. Posting
+  counts include open and closed records unless a status is requested.
+- `query_market_snapshot` ranks and compares tracked skills using the same fixed role samples
+  as Destinations. Each percentage uses its own role's sample size. The result carries
+  snapshot provenance and coverage limits. The snapshot has no verified posting date window.
+
+The resume tool projects only requested technical skills, education, work/research experience
+and projects. Gaps supplies the selected report ID. Copilot reads the same `skill_gap_runs.report`
+after checking the authenticated owner, direction, current resume ID and confirmed content.
+When Gaps has no selected report, or the selected run is stale, unfinished or failed, the tool
+returns an explicit status. Summaries retain the saved scores, completion time, version and
+uncertainty. The report read includes the same overall `match.score` used by Gaps when available.
+The guide explains its demand-weighted average and how unscored skills are excluded.
+
+`get_saved_action_plan` takes no arguments. The authenticated account and selected role determine
+which saved resources are visible. Copilot can explain their order on Action plan, completion
+status, the next main step and ongoing activities. An empty plan for the role is a successful
+read with zero visible items. Users can add, complete or remove items on the plan and resource pages.
+
+Each public query, resolved course, certification, selected report or saved plan has one citation. A résumé read can
+cite up to five sections. With two reads per turn, the maximum is six distinct source IDs.
+Full report data is preserved; only the displayed
+excerpt is bounded. Unknown, duplicate and missing citations are rejected. The frontend
+accepts at most eight sources and retains its Evidence view. The previous per-skill citation
+design caused a confirmed HTTP 502 when more than eight IDs were returned; the 23-skill and
+six-citation regressions prevent recurrence.
+
+### Conversation and identity isolation
+
+The browser subscribes to login changes and separates localStorage by account. Owner changes
+invalidate old profile loads and cancel the prior conversation's pending request. A same-user
+token refresh preserves the conversation and draft. Copilot requests also check the actual
+session user before sending and before accepting a reply; a stale tab cannot send old-owner
+history under a new token or store new-owner data in old-owner history. Backend 401s return
+the existing frontend sign-in error and do not automatically sign out the shared session;
+explicit Sign out remains available. This prevents a late old-token error from clearing a
+new login while the SDK is asynchronously signing out.
+
+Existing version-1 chat history and old sample/report/resume messages remain readable under
+their original keys. New messages are authenticated `foundry_chat` only. Legacy messages and
+failed/cancelled questions are excluded from completed model history. Stop, retry and confirmed
+clear behavior remain; clear affects only this account's local chat. No browser history is
+migrated or deleted during cleanup.
+
+### Limits and verification
+
+Main chooses whether to read. Greetings and supplied-text rewriting normally need one model
+request and no tool. A data answer normally needs two requests to the same Agent. A turn
+allows two reads and three responses; the last disables tools. Identical reads reuse their
+result. Within that same budget the model can correct a rejected posting query before any
+database read takes place. SDK retries are disabled. There is no parallel tool execution,
+specialist delegation or write tool.
+The 60-second default shared deadline, 30-second per-response cap and 2,500-token output cap
+are retained. Answers are not artificially shortened. Stateless requests use `store=False`
+and replay encrypted reasoning/tool items; this is not a cloud-retention policy guarantee.
+Sanitized diagnostics record only stage/status and masked validation categories.
+
+Run offline checks with fake settings and network blocked:
+
+```sh
+.venv/bin/python -B -m unittest tests.test_copilot tests.test_copilot_readonly tests.test_copilot_sources tests.test_copilot_tools tests.test_me tests.test_skill_gap_run_ownership -v
+```
+
+Run the frontend unit suite, TypeScript and relevant ESLint after changes to shared auth/API
+code. Tests use synthetic rows, temp reports and mocked sessions/SDK calls; they do not replace
+browser acceptance or prove a latency target. See the [current test record](../docs/testing/COPILOT_READONLY_CHAT.md)
+for observed manual behavior and remaining checks. The earlier two-Agent experiment was
+retired because of observed latency; its full notes are archived locally outside this repo.
+
+Commits and pushes are performed manually by the user after review. Readiness approval alone
+does not authorize the assistant to stage, commit, push or create a PR.

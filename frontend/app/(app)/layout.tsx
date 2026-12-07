@@ -1,6 +1,7 @@
 import { AccountProvider } from "@/components/layout/account-provider";
 import { BackendStatusProvider } from "@/components/layout/backend-status-provider";
-import { Navbar } from "@/components/layout/navbar";
+import { WorkspaceCopilotProvider } from "@/components/copilot/copilot-provider";
+import { CopilotWorkspace } from "@/components/copilot/copilot-workspace";
 import { OnboardingGuard } from "@/components/layout/onboarding-guard";
 import { PlanProvider } from "@/components/plan/plan-provider";
 import { TakenCoursesProvider } from "@/components/plan/taken-courses-provider";
@@ -15,10 +16,9 @@ export default function AppLayout({ children }: LayoutProps<"/">) {
         <SkillGapProvider>
           <TakenCoursesProvider>
             <PlanProvider>
-              <div className="min-h-dvh">
-                <Navbar />
-                <main className="mx-auto w-full max-w-300 px-4 pt-8 pb-24 sm:px-6 sm:pt-10">{children}</main>
-              </div>
+              <WorkspaceCopilotProvider>
+                <CopilotWorkspace>{children}</CopilotWorkspace>
+              </WorkspaceCopilotProvider>
             </PlanProvider>
           </TakenCoursesProvider>
         </SkillGapProvider>

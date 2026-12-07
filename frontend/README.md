@@ -104,6 +104,7 @@ app/                 routes, layouts, global styles
 components/ui/       shadcn/ui primitives (owned source, restyle freely)
 components/layout/   app shell: sidebar, topbar, mobile nav, user menu, page header, backend status
 components/auth/     login, signup, onboarding pieces
+components/copilot/ Non-modal Copilot dock and continuous conversation
 components/plan/     action plan page, saved-plan state, suggested plan
 components/common/   shared building blocks (logo, form fields, empty states)
 lib/                 nav items, form options, validation schemas, utilities
@@ -221,10 +222,48 @@ plus with the browser's default font size raised to 20px. No page may scroll hor
 
 ## Copilot
 
-**Planned, not built yet.** The **Ask CareerGPS** panel will be the single place for questions,
-explanations and sources, with each answer carrying its citations and the agent steps behind it.
-Until it exists, an agent's one-line reason is shown inline on its card (resource picks on Resources,
-steps of a suggested plan on Action plan). Don't add separate "why", source or analysis-detail panels.
+Open Copilot in the setup header or the signed-in workspace navigation. The dock
+retains its layout, one ongoing conversation, account-scoped localStorage history/draft,
+confirmed Clear and restart, cancellation, retry and earlier-message loading.
+
+Once signed in, users can ask how to use CareerGPS, request career or learning advice, or rewrite
+supplied text before choosing a target role or uploading a résumé. In the workspace, questions
+about saved data can draw on the active destination's confirmed résumé, selected skill-gap
+report and saved Action plan. The user performs actions such as saving resources or starting an analysis on the corresponding page.
+
+The panel queries authenticated `/copilot/capabilities`. When Copilot is disabled, unconfigured
+or capability loading fails, sending stays unavailable. See [backend setup](../backend/README.md#copilot).
+An enabled Copilot still handles greetings without reading personal data. A missing report
+is explained rather than silently starting an analysis.
+
+General chat sends the question and recent general-chat history. Destination-specific chat also
+sends the direction and optional displayed report ID. The browser checks that the visible user,
+direction and résumé match the selected report. The backend verifies ownership and freshness.
+Replies contain text, `mode: foundry_chat`, the direction (null in general chat) and up to eight
+backend-generated sources shown through Evidence.
+
+Account state subscribes to Supabase login changes. An owner change resets the displayed
+account and cancels old pending chat work; same-user token refresh preserves the conversation.
+Each Copilot request is bound locally to its expected owner, checks the actual session before
+sending and before accepting returned data, and rejects a stale-tab mismatch without signing
+out the new account. Owner-bound GETs are not shared with another account's pending request.
+A backend 401 shows the existing sign-in error; it no longer automatically clears the shared
+Supabase session or redirects. Use the explicit Sign out action when signing in again.
+
+Existing version-1 localStorage keys and old message labels are retained. Only completed new
+chat pairs from the same context (general chat or the selected résumé/direction) enter model history.
+Direction, résumé or displayed-report changes cancel a pending destination-specific reply.
+A general reply can finish while the destination loads. Clear removes this account's conversation
+and draft from this browser. The browser ignores late replies after cancellation.
+
+New replies render supported bold spans as escaped React text. Existing historical source
+entries and literal resume-receipt text remain readable; no new Markdown dependency is added.
+
+Validation: run `npm test`, `npm run typecheck` and relevant ESLint. Network and Supabase are
+mocked by the unit tests; a real cross-tab account-switch check remains a manual acceptance step.
+
+Resource picks on Resources and suggested steps on Action plan show a short
+explanation on each card. Keep these explanations inline.
 
 ## Suggested action plan
 

@@ -1,15 +1,18 @@
 import Link from "next/link";
 
 import { SignOutLink } from "@/components/auth/sign-out-link";
+import { CopilotLauncher } from "@/components/copilot/copilot-launcher";
 import { cn } from "@/lib/utils";
 
-/** Header for the setup pages: the wordmark only, so nothing pulls students out of setup. */
 export function SetupHeader() {
   return (
     <header className="border-b border-border bg-card pt-[env(safe-area-inset-top)]">
       <div className="mx-auto flex max-w-300 items-center justify-between gap-4 px-4 py-4 sm:px-6">
         <Link href="/dashboard" className="rounded-md text-[1.375rem] leading-8 font-extrabold tracking-[-0.01em]">CareerGPS</Link>
-        <SignOutLink />
+        <div className="flex items-center gap-3">
+          <CopilotLauncher />
+          <SignOutLink />
+        </div>
       </div>
     </header>
   );
