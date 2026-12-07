@@ -1,9 +1,9 @@
-"""The curated catalog: certifications, school courses and student organizations.
+"""The curated catalog: certifications, school courses, student organizations and projects.
 
 Rows are never deleted and ids never change: plan items and other tables refer to them by id.
 A resource that is no longer offered gets active = false. Skills are skill_ids from
 app/services/skill_gaps/data/core_catalog.json, checked in Python (app/services/catalog_writes.py),
-because the skill catalog is a file, not a table. Online courses and projects are still files.
+because the skill catalog is a file, not a table. Online courses are still files.
 """
 from datetime import date, datetime
 
@@ -92,6 +92,18 @@ class StudentOrg(_SchoolResource, Base):
 
     # True for ongoing commitments that run next to the main plan.
     alongside: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), nullable=False)
+
+
+class CatalogProject(_CatalogRow, Base):
+    __tablename__ = "projects"
+    __table_args__ = (
+        CheckConstraint("btrim(id) <> ''", name="ck_projects_id"),
+        CheckConstraint("jsonb_typeof(details) = 'object'", name="ck_projects_details"),
+        Index("ix_projects_active_sort_order", "active", "sort_order"),
+    )
+
+    # Catalog metadata in the same shape for authored and imported projects.
+    details: Mapped[dict] = mapped_column(JSONB, nullable=False)
 
 
 class CatalogVersion(Base):

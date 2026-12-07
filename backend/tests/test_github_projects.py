@@ -217,7 +217,7 @@ class CatalogMergeTest(unittest.TestCase):
             with create_client(transport=httpx2.MockTransport(_transport)) as client:
                 catalog = build_catalog(fetch_topic(client, {"id": "oss", "topic": "open-source-projects"}))
             extra.write_text(json.dumps(catalog), encoding="utf-8")
-            resources.load_projects.cache_clear()
+            resources.load_project_files.cache_clear()
             try:
                 with patch.object(resources, "GITHUB_PROJECTS_PATH", extra):
                     ids = [p["id"] for p in resources.load_projects()]
@@ -232,7 +232,7 @@ class CatalogMergeTest(unittest.TestCase):
                     self.assertTrue(all(r["provider"] == "" for r in listed.values() if r["type"] == "project"))
                     self.assertEqual(listed["gh_aiml_oss_acme_rag_chat"]["url"], "https://github.com/acme/rag-chat")
             finally:
-                resources.load_projects.cache_clear()
+                resources.load_project_files.cache_clear()
 
     def test_projects_name_no_provider(self):
         idea = {"id": "gh_swe_cool_x", "title": "Weather App", "difficulty": "beginner", "estimated_hours": 15,
