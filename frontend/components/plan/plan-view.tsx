@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import NumberFlow from "@number-flow/react";
-import { ArrowRight, Check, CircleCheck, Flag, ListChecks, LoaderCircle, Plus, RotateCcw, Route, X } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, CircleCheck, Flag, ListChecks, LoaderCircle, Plus, RotateCcw, Route, X } from "lucide-react";
 import { MotionConfig, motion } from "motion/react";
 
 import {
@@ -21,6 +21,9 @@ import { SuggestedPlan } from "@/components/plan/suggested-plan";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { orderPlan, rankGaps, type OrderedPlan, type PlanStep } from "@/lib/career";
 import { cn } from "@/lib/utils";
 
@@ -62,16 +65,29 @@ export function PlanView() {
         <Button asChild variant="outline" size="lg"><Link href="/resources"><Plus data-icon="inline-start" />Add resources</Link></Button>
         <RoadmapExportButton key={`${family}:${run?.id ?? ""}`} />
         {planReady && <div className="grid gap-1.5">
-          <div className="flex flex-wrap gap-3">
-            <Button variant="outline" size="lg" disabled={!canSuggest} aria-expanded={canSuggest && suggesting === "top"}
-              onClick={() => setSuggesting("top")}>
-              <Route data-icon="inline-start" />Suggest a plan
-            </Button>
-            <Button variant="outline" size="lg" disabled={!canSuggest} aria-expanded={canSuggest && suggesting === "choose"}
-              onClick={() => setSuggesting("choose")}>
-              <ListChecks data-icon="inline-start" />Choose gaps
-            </Button>
-          </div>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild disabled={!canSuggest}>
+              <Button variant="outline" size="lg">
+                <Route data-icon="inline-start" />Suggest a plan<ChevronDown data-icon="inline-end" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-64">
+              <DropdownMenuItem onSelect={() => setSuggesting("top")}>
+                <Route aria-hidden />
+                <span className="grid">
+                  <span className="font-bold">Your top 8 gaps</span>
+                  <span className="text-sm text-muted-foreground">A plan for your biggest gaps</span>
+                </span>
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setSuggesting("choose")}>
+                <ListChecks aria-hidden />
+                <span className="grid">
+                  <span className="font-bold">Choose your gaps</span>
+                  <span className="text-sm text-muted-foreground">Pick up to 8 to focus on</span>
+                </span>
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {!canSuggest && <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>}
         </div>}
       </div>} />

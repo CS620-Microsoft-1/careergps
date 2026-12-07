@@ -37,7 +37,6 @@ describe("PlanView suggestions", () => {
     render(<PlanView />);
     expect(screen.getByRole("button", { name: "Suggest a plan" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "or let us suggest a plan" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Choose gaps" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "or choose the gaps to plan for" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Complete skill gap analysis" })).toHaveAttribute("href", "/gaps");
   });
@@ -59,15 +58,19 @@ describe("PlanView suggestions", () => {
     const button = screen.getByRole("button", { name: "Suggest a plan" });
     expect(button).toBeEnabled();
     await userEvent.click(button);
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Your top 8 gaps/ }));
     expect(screen.getByText("Suggested plan panel")).toBeInTheDocument();
   });
 
-  it("opens the chosen-gaps panel, one panel at a time", async () => {
+  it("offers both plans from the Suggest a plan menu, one panel at a time", async () => {
     render(<PlanView />);
-    await userEvent.click(screen.getByRole("button", { name: "Choose gaps" }));
+    const open = async (name: RegExp) => {
+      await userEvent.click(screen.getByRole("button", { name: "Suggest a plan" }));
+      await userEvent.click(await screen.findByRole("menuitem", { name }));
+    };
+    await open(/Choose your gaps/);
     expect(screen.getByText("Chosen gaps panel")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Choose gaps" })).toHaveAttribute("aria-expanded", "true");
-    await userEvent.click(screen.getByRole("button", { name: "Suggest a plan" }));
+    await open(/Your top 8 gaps/);
     expect(screen.getByText("Suggested plan panel")).toBeInTheDocument();
     expect(screen.queryByText("Chosen gaps panel")).not.toBeInTheDocument();
   });
