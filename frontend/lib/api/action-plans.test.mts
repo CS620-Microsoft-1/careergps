@@ -67,6 +67,17 @@ it("streams each build stage, then resolves with the plan", async () => {
   assert.deepEqual(JSON.parse(String(calls[0].init.body)), { job_family: "data_analyst", mode: "full" });
 });
 
+it("sends the picked gaps only in selected mode", async () => {
+  const calls = recordFetch();
+  await getActionPlanSuggestions("data_analyst", { mode: "selected", skillIds: ["sql", "python"] });
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)),
+    { job_family: "data_analyst", mode: "selected", skill_ids: ["sql", "python"] });
+  const streamed = streamFetch([{ type: "result", suggestions: { plans: [] } }]);
+  await streamActionPlanSuggestions("data_analyst", () => {}, { mode: "selected", skillIds: ["sql"] });
+  assert.deepEqual(JSON.parse(String(streamed[0].init.body)),
+    { job_family: "data_analyst", mode: "selected", skill_ids: ["sql"] });
+});
+
 it("rejects with the backend's detail on an error line", async () => {
   streamFetch([{ type: "stage", stage: "agent" }, { type: "error", status: 503, detail: "Action plans are unavailable" }]);
   await assert.rejects(streamActionPlanSuggestions("data_analyst", () => {}), (error: unknown) =>

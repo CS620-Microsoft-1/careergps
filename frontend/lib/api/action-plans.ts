@@ -9,11 +9,22 @@ import type {
 /** A little longer than the backend's 90 s Agent timeout, so an uncached plan can finish. */
 export const ACTION_PLAN_TIMEOUT_MS = 100_000;
 
+type SuggestionOptions = {
+  mode?: ActionPlanMode;
+  /** The picked gaps, required by the backend in "selected" mode. */
+  skillIds?: string[];
+  signal?: AbortSignal;
+};
+
+/** The request body; skill_ids is sent only when given, so a "full" request stays as it was. */
+const requestBody = (family: JobFamily, mode: ActionPlanMode, skillIds?: string[]) =>
+  ({ job_family: family, mode, ...(skillIds ? { skill_ids: skillIds } : {}) });
+
 /** A suggested action plan for the role's latest completed skill gap analysis. */
 export function getActionPlanSuggestions(family: JobFamily,
-  { mode = "full", signal }: { mode?: ActionPlanMode; signal?: AbortSignal } = {}) {
+  { mode = "full", skillIds, signal }: SuggestionOptions = {}) {
   return apiPost<ActionPlanSuggestions>("/action-plans/suggestions", {
-    json: { job_family: family, mode }, timeoutMs: ACTION_PLAN_TIMEOUT_MS, signal,
+    json: requestBody(family, mode, skillIds), timeoutMs: ACTION_PLAN_TIMEOUT_MS, signal,
   });
 }
 
@@ -22,9 +33,9 @@ export function getActionPlanSuggestions(family: JobFamily,
  * promise resolves with the plan. An error line rejects with an ApiError carrying its status and detail.
  */
 export async function streamActionPlanSuggestions(family: JobFamily, onStage: (stage: ActionPlanBuildStage) => void,
-  { mode = "full", signal }: { mode?: ActionPlanMode; signal?: AbortSignal } = {}): Promise<ActionPlanSuggestions> {
+  { mode = "full", skillIds, signal }: SuggestionOptions = {}): Promise<ActionPlanSuggestions> {
   let result: ActionPlanSuggestions | null = null;
-  await apiPostJsonLines<ActionPlanStreamEvent>("/action-plans/suggestions/stream", { job_family: family, mode },
+  await apiPostJsonLines<ActionPlanStreamEvent>("/action-plans/suggestions/stream", requestBody(family, mode, skillIds),
     (event) => {
       if (event.type === "stage") onStage(event);
       else if (event.type === "result") result = event.suggestions;
