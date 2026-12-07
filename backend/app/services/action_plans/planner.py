@@ -31,6 +31,7 @@ from app.services.skill_gaps.storage import load, save_json
 from . import agent, rules
 from .candidates import (
     LOCAL_RESULTS, Candidates, Sources, agent_payload, build_candidates, gaps_from_report, load_sources,
+    selected_gaps,
 )
 from .validation import validate
 
@@ -69,10 +70,11 @@ class ActionPlanner:
         # None: read backend/.env on every call, so a new Agent version needs no restart.
         return self._settings or ActionPlanSettings()
 
-    def suggest(self, run: SkillGapRun, *, mode: ActionPlanMode = "full", university: str | None = None,
-                taken_course_ids: set[str] = frozenset(), done_resource_ids: set[str] = frozenset(),
-                on_event: EventSink | None = None) -> ActionPlanSuggestions:
-        """on_event gets {"type": "stage", "stage": ..., ...} as each stage finishes (see EventSink)."""
+    def suggest(self, run: SkillGapRun, *, mode: ActionPlanMode = "full", skill_ids: list[str] | None = None,
+                university: str | None = None, taken_course_ids: set[str] = frozenset(),
+                done_resource_ids: set[str] = frozenset(), on_event: EventSink | None = None) -> ActionPlanSuggestions:
+        """on_event gets {"type": "stage", "stage": ..., ...} as each stage finishes (see EventSink).
+        mode "selected" plans for skill_ids only (raises UnknownGap for one that isn't a gap of this run)."""
         def emit(stage: str, **data) -> None:
             if on_event is not None:
                 on_event({"type": "stage", "stage": stage, **data})
@@ -81,7 +83,7 @@ class ActionPlanner:
             raise ValueError("The skill gap analysis has not completed")
         if not _RUN_ID.fullmatch(run.id):
             raise ValueError("Unexpected run id")
-        gaps = gaps_from_report(run.report)
+        gaps = plan_gaps(run.report, mode, skill_ids)
         if not gaps:
             return self._response(run, mode, "rules", _now(), [], Candidates(items=[], resources={}), gaps)
 
@@ -162,6 +164,11 @@ class ActionPlanner:
             job_family=run.job_family, skill_gap_run_id=run.id, mode=mode, source=source,
             generated_at=generated_at, plans=enriched,
             uncovered_skill_ids=[gap["skill_id"] for gap in gaps if gap["skill_id"] not in covered])
+
+
+def plan_gaps(report: dict, mode: str, skill_ids: list[str] | None = None) -> list[dict]:
+    """The gaps a plan is built for: the top gaps (full) or the student's picks (selected)."""
+    return selected_gaps(report, skill_ids or []) if mode == "selected" else gaps_from_report(report)
 
 
 def _samples(items: list[dict]) -> list[dict]:

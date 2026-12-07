@@ -74,9 +74,13 @@ class RejectTest(unittest.TestCase):
         with self.assertRaises(InvalidAgentAnswer):
             validate(raw, CANDIDATES, GAPS)
 
-    def test_modes_other_than_full_are_rejected(self) -> None:
+    def test_unknown_modes_are_rejected(self) -> None:
         with self.assertRaises(InvalidAgentAnswer):
             validate(COMPLETE, CANDIDATES, GAPS, mode="skill")
+
+    def test_selected_mode_is_cleaned_like_full(self) -> None:
+        self.assertEqual(validate(COMPLETE, CANDIDATES, GAPS, mode="selected"),
+                         validate(COMPLETE, CANDIDATES, GAPS, mode="full"))
 
 
 class CleaningTest(unittest.TestCase):
