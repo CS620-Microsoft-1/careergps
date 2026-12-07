@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_account_service, get_current_db_user, get_current_user, get_db
-from app.core.config import BACKEND_ROOT, get_settings
+from app.core.config import BACKEND_ROOT, PROJECT_PICKS_SUBDIR, get_settings
 from app.models import User
 from app.schemas.resources import Plan, PlanItem, PlanItemUpdate, ResourceList, SuggestedPlanSave
 from app.schemas.skill_gap_web import JobFamily
@@ -28,7 +28,7 @@ router = APIRouter(tags=["resources"])
 logger = logging.getLogger(__name__)
 
 # Agent picks per completed run, so a page visit doesn't pay for another model call.
-PROJECT_PICKS_DIR = BACKEND_ROOT / "local_results" / "project_recommendations"
+PROJECT_PICKS_DIR = BACKEND_ROOT / "local_results" / PROJECT_PICKS_SUBDIR
 _RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 _picks_locks: defaultdict[str, Lock] = defaultdict(Lock)
 _picks_locks_guard = Lock()

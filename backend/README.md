@@ -449,8 +449,8 @@ different company with the same name.
 
 ## Sync real projects from GitHub
 
-The resources agent recommends from `data/projects.json` (hand-written) plus
-`data/github_projects.json` (real projects pulled from GitHub). The sources are listed in
+The Resources page and Projects Agent read the `projects` table. Its seed files are
+`data/projects.json` (hand-written) and `data/github_projects.json` (imported). The import sources are listed in
 `data/project_sources.yaml`: an `idea_list` repo whose README has project tables, or a GitHub
 `topic` whose top repos become "contribute to <repo>" projects (supported, but no topic source
 is configured).
@@ -464,11 +464,13 @@ python -m scripts.sync_github_projects --source cool_coders --dry-run
 Skills are assigned by keyword rules in `app/services/github_projects.py`, and a project is
 only offered for a role when its own name or description names a skill specific to that role.
 The agent sees at most 25 candidates per request, the ones that cover the most
-high-priority gaps.
+high-priority gaps. For skill-gap analysis recommendations, it receives project IDs,
+mapped CareerGPS skill IDs, and estimated hours. The Resources page uses the catalog
+for project titles, descriptions, and links.
 
-**Re-syncing.** The app only reads the committed snapshot; GitHub is contacted only when
-someone runs the script. Re-sync on a branch and open a PR, so the change to
-`data/github_projects.json` is reviewed like code. In the diff, check:
+**Re-syncing.** The script refreshes the seed file. Review changes to
+`data/github_projects.json` in a PR, then seed the database to add new projects. Existing
+rows stay as they are unless explicitly updated. In the diff, check:
 
 - **Links.** They come from other people's READMEs. Only `https` links to github.com and
   youtube.com are kept (others print `skip`), but a link can still point at the wrong project.
@@ -478,7 +480,8 @@ someone runs the script. Re-sync on a branch and open a PR, so the change to
   project "closes" those skills.
 - **Removed projects.** A project's id is built from its source and title
   (`gh_<role>_<source>_<title>`). If an upstream README renames or drops a project, its id
-  changes or disappears, and students who saved it to their plan lose it.
+  changes or disappears from the seed file. Deactivate the old database row if it is no
+  longer offered.
 
 Removing a source from `project_sources.yaml` removes its projects on the next sync. Copied
 names and descriptions stay under each source's licence; see `data/THIRD_PARTY_NOTICES.md`,
@@ -1019,9 +1022,13 @@ this change are not shown by the app.
 
 ## Catalog tables
 
-Certifications, school courses and student organizations live in the `certifications`,
-`school_courses` and `student_orgs` tables. Online courses (`data/resources.yaml`) and projects
-(`data/projects.json`) are still files.
+Certifications, school courses, student organizations and projects live in the
+`certifications`, `school_courses`, `student_orgs` and `projects` tables. Online courses are
+read from `data/resources.yaml`.
+
+The project table stores stable IDs, display order, active status and project metadata
+(including CareerGPS skill IDs). Until the project table exists and has rows, the app
+reads the project seed files. A catalog with all project rows deactivated stays empty.
 
 - Ids are the slugs from the data files (`aws-cloud-practitioner`, `uw-cs-320`) and never change.
   School courses come from `data/resources.yaml` and the course guide data in `data/uw_courses`

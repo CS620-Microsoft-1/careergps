@@ -147,19 +147,23 @@ class CachedPicksTest(unittest.TestCase):
         self._directory.cleanup()
 
     def write(self, folder: str, data) -> None:
-        (self.root / folder).mkdir(exist_ok=True)
+        (self.root / folder).mkdir(parents=True, exist_ok=True)
         (self.root / folder / f"{RUN_ID}.json").write_text(json.dumps(data) if not isinstance(data, str) else data)
 
     def test_reads_agent_picks_in_order(self) -> None:
-        self.write("project_recommendations", {"source": "agent", "recommendations": [
+        self.write("project_recommendations/skill_ids", {"source": "agent", "recommendations": [
             {"project_id": "b"}, {"project_id": "a"}, {"project_id": "b"}]})
         self.assertEqual(cached_project_picks(RUN_ID, self.root), ("b", "a"))
 
+    def test_ignores_picks_from_before_skill_id_matching(self) -> None:
+        self.write("project_recommendations", {"source": "agent", "recommendations": [{"project_id": "old"}]})
+        self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
+
     def test_missing_corrupt_rule_or_bad_id_gives_nothing(self) -> None:
         self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
-        self.write("project_recommendations", "{not json")
+        self.write("project_recommendations/skill_ids", "{not json")
         self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
-        self.write("project_recommendations", {"source": "rules", "recommendations": [{"project_id": "a"}]})
+        self.write("project_recommendations/skill_ids", {"source": "rules", "recommendations": [{"project_id": "a"}]})
         self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
         self.assertEqual(cached_project_picks("../../etc", self.root), ())
 
@@ -182,8 +186,9 @@ class LoadSourcesTest(unittest.TestCase):
     def test_prefers_cached_agent_picks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "project_recommendations").mkdir()
-            (root / "project_recommendations" / f"{RUN_ID}.json").write_text(
+            cache = root / "project_recommendations" / "skill_ids"
+            cache.mkdir(parents=True)
+            (cache / f"{RUN_ID}.json").write_text(
                 json.dumps({"source": "agent", "recommendations": [{"project_id": "p_test"}]}))
             p = self.patches()
             with p[0] as shortlist, p[1], p[2], p[3], p[4] as rules:
