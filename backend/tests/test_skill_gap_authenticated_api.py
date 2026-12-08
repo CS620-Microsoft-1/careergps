@@ -190,7 +190,8 @@ class ReadTransactionTests(unittest.TestCase):
         with patch.object(routes, "get_settings", return_value=SimpleNamespace(resources_project_endpoint="x")), \
              patch.object(routes, "recommend_projects", side_effect=agent):
             routes.projects_from_skill_gap(routes.RunProjectRequest(run_id="x"), self.user, self.accounts,
-                                           SimpleNamespace(get=lambda identifier, user_id: run))
+                                           SimpleNamespace(get=lambda identifier, user_id: run),
+                                           SimpleNamespace(get=lambda *args: None, put=lambda *args: None))
         self.assertEqual([False], in_transaction)
 
 

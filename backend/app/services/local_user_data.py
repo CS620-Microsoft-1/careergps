@@ -1,15 +1,16 @@
 """Remove everything one user left in backend/local_results (account deletion).
 
 The database cascade from auth.users cannot reach these files, so account deletion calls this after
-the user is gone. (Saved plans are in plan_items now and go with the cascade.) What is kept locally,
-and how it is named:
+the user is gone. (Saved plans are in plan_items, and the API's cached project picks and action plans
+in run_cache; both go with the cascade.) What is kept locally, and how it is named:
 
 - plans/<user uuid>.json                                   saved resources before plan_items; removed if still there
 - web_skill_gaps/<run id>/                                 each skill-gap run's inputs and Agent output
 - web_skill_gaps/_branch_cache/.../<hash of user id>/      cached Agent responses (both cache formats)
-- project_recommendations/<run id>.json                    legacy project picks per run
-- project_recommendations/skill_ids/<run id>.json          project picks matched by skill ID
-- certifications/<run id>.json, action_plans/<run id>/     no longer written; removed if still there
+- project_recommendations/<run id>.json                    legacy project picks; no longer written
+- project_recommendations/skill_ids/<run id>.json          project picks, from before run_cache or from local tools
+- action_plans/<run id>/                                   action plans, from before run_cache or from local tools
+- certifications/<run id>.json                             no longer written; removed if still there
 
 Run ids must be collected from skill_gap_runs before the user is deleted. Every id is validated
 before any path is built, so a bad value raises ValueError and removes nothing.

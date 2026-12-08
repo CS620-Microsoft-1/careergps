@@ -4,12 +4,23 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 
 import { ApiError } from "@/lib/api/client";
 import { getMe, getSavedResume } from "@/lib/api/me";
+import { getProjectPicks } from "@/lib/api/resources";
+import type { SkillGapRun } from "@/types/api";
 import { getLatestSkillGapRun, getSkillGapRun, startSkillGapRun } from "@/lib/api/skill-gaps";
 import { consumeSkillGapIntent, profileForAnalysis, type SkillGapProfile } from "@/lib/skill-gap-profile";
 import { SkillGapSession, type SkillGapSessionState } from "@/lib/skill-gap-session";
 
 type SkillGapContextValue = SkillGapSessionState & Pick<SkillGapSession, "analyze" | "changeFamily" | "reload" | "checkAgain">;
 const SkillGapContext = createContext<SkillGapContextValue | null>(null);
+
+/**
+ * The project picks take an agent call; start it when a polled run finishes so the resources page doesn't
+ * wait for it. Only from polling (getRun), not restore: opening a page must not send an Agent request.
+ */
+function warmProjectPicks(run: SkillGapRun) {
+  if (run.status === "completed" && run.report) getProjectPicks(run.id).catch(() => {});
+  return run;
+}
 
 function createSession() {
   return new SkillGapSession({
@@ -19,7 +30,7 @@ function createSession() {
     },
     consumeIntent: consumeSkillGapIntent,
     getLatest: getLatestSkillGapRun,
-    getRun: getSkillGapRun,
+    getRun: (id) => getSkillGapRun(id).then(warmProjectPicks),
     startRun: (job_family, force) => startSkillGapRun({ job_family, force }),
     isNotFound: (error) => error instanceof ApiError && error.status === 404,
     errorMessage: (error) => error instanceof ApiError ? error.detail ?? error.message

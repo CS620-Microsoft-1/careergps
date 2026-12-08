@@ -12,6 +12,7 @@ from app.services import agent_calls
 from app.schemas.skill_gap_web import SkillGapRun
 from app.services.action_plans.candidates import Picks, Sources, UnknownGap
 from app.services.action_plans.planner import ActionPlanner
+from app.services.run_cache import JsonRunCache
 
 USER_ID = UUID("00000000-0000-0000-0000-000000000001")
 RUN_ID = "b" * 32
@@ -91,11 +92,11 @@ class PlannerTestCase(unittest.TestCase):
                 sources=fake_sources) -> ActionPlanner:
         settings = ActionPlanSettings(_env_file=None, action_plan_foundry_project_endpoint="https://example.test",
                                       action_plan_foundry_agent_version=version)
-        return ActionPlanner(Path(self.temp.name) / "cache", settings=settings, invoker=agent or FakeAgent(),
+        return ActionPlanner(JsonRunCache(Path(self.temp.name) / "cache"), settings=settings, invoker=agent or FakeAgent(),
                              configured=lambda: configured, sources=sources, prompt_dir=self.prompts)
 
     def cache_files(self) -> list[Path]:
-        return list((Path(self.temp.name) / "cache").glob("*/*.json"))
+        return list((Path(self.temp.name) / "cache" / "action_plans").glob("*/*.json"))
 
 
 class AgentPathTest(PlannerTestCase):
@@ -169,8 +170,8 @@ class CacheWriteFailureTest(PlannerTestCase):
         agent = FakeAgent()
         planner = self.planner(agent)
         stages: list[str] = []
-        with patch("app.services.action_plans.planner.save_json", side_effect=OSError("read-only file system")), \
-                self.assertLogs("app.services.action_plans.planner", "WARNING") as logs:
+        with patch("app.services.run_cache.save_json", side_effect=OSError("read-only file system")), \
+                self.assertLogs("app.services.run_cache", "WARNING") as logs:
             first = planner.suggest(run(), on_event=lambda event: stages.append(event["stage"]))
             second = planner.suggest(run())
         self.assertEqual(first.source, "agent")

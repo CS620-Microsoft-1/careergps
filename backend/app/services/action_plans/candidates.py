@@ -12,26 +12,21 @@ specialist Agent is called here. When the project Agent's shortlist changes, thi
 load_sources() reads the catalogs and caches; build_candidates() and agent_payload() are pure.
 """
 from dataclasses import dataclass
-import json
 import logging
-from pathlib import Path
-import re
 
-from app.core.config import BACKEND_ROOT, PROJECT_PICKS_SUBDIR
 from app.schemas.certifications import Certification
 from app.services.certifications.catalog import for_family, get_catalog
 from app.services.certifications.ranking import rank as rank_certifications, top_gaps
 from app.services.resources import FAMILY_TO_CATALOG, resources_for
 from app.services.resources_agent import _candidates as project_shortlist, rank_projects
+from app.services.run_cache import JsonRunCache, RunCache
 
 logger = logging.getLogger(__name__)
 
-LOCAL_RESULTS = BACKEND_ROOT / "local_results"
 PROJECT_CAP, CERTIFICATION_CAP, OTHER_CAP = 20, 12, 8
 CATALOG_TYPES = ("school_course", "online_course", "student_org")
 # "Prefer the right difficulty over the impressive one": on a tie, easier first.
 _DIFFICULTY_ORDER = {"beginner": 0, "intermediate": 1, None: 1, "advanced": 2}
-_RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 
 
 @dataclass(frozen=True)
@@ -75,31 +70,26 @@ def selected_gaps(report: dict, skill_ids: list[str]) -> list[dict]:
     return [gap for gap in gaps if gap["skill_id"] in picked]
 
 
-def cached_project_picks(run_id: str, directory: Path = LOCAL_RESULTS) -> tuple[str, ...]:
-    """IDs from the project Agent's skill-ID cache for this run, or ()."""
-    if not _RUN_ID.fullmatch(run_id):
+def cached_project_picks(run_id: str, cache: RunCache) -> tuple[str, ...]:
+    """IDs from the project Agent's cached picks for this run, or ()."""
+    data = cache.get(run_id, "project_picks")
+    if data is None or data.get("source") != "agent":
         return ()
-    path = directory / PROJECT_PICKS_SUBDIR / f"{run_id}.json"
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("source") != "agent":
-            return ()
         return tuple(dict.fromkeys(str(item["project_id"]) for item in data["recommendations"]))
-    except FileNotFoundError:
-        return ()
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (KeyError, TypeError, AttributeError):
         logger.warning("Ignoring an unreadable project pick cache")
         return ()
 
 
 def load_sources(family: str, university: str | None, gaps: list[dict], run_id: str,
-                 directory: Path = LOCAL_RESULTS) -> Sources:
+                 cache: RunCache | None = None) -> Sources:
     """Read the catalogs, the shortlists and their picks for this run."""
     verified = [{"skill_id": gap["skill_id"], "skill_name": gap["skill_name"]} for gap in gaps]
     projects = project_shortlist(FAMILY_TO_CATALOG[family], None, verified)
     certifications = for_family(get_catalog(), family)
 
-    project_ids = cached_project_picks(run_id, directory)
+    project_ids = cached_project_picks(run_id, cache or JsonRunCache())
     if project_ids:
         project_picks = Picks(project_ids, "project_agent")
     else:

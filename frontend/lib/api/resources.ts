@@ -40,11 +40,23 @@ export function getCertificationPicks(family: JobFamily) {
   return apiPost<CertificationRecommendations>("/certifications/recommendations", { json: { job_family: family } });
 }
 
-/** Projects picked for one completed analysis. */
+const projectPicks = new Map<string, Promise<ProjectRecommendations>>();
+
+/**
+ * Projects picked for one completed analysis. One request per run per tab: the analysis session
+ * starts it when the run completes, so the resources page usually finds it done or in flight.
+ * A failed request is forgotten, so the next caller tries again.
+ */
 export function getProjectPicks(runId: string) {
-  return apiPost<ProjectRecommendations>("/resources/projects/from-skill-gap", {
-    json: { run_id: runId }, timeoutMs: PROJECT_PICKS_TIMEOUT_MS,
-  });
+  let request = projectPicks.get(runId);
+  if (!request) {
+    request = apiPost<ProjectRecommendations>("/resources/projects/from-skill-gap", {
+      json: { run_id: runId }, timeoutMs: PROJECT_PICKS_TIMEOUT_MS,
+    });
+    request.catch(() => projectPicks.delete(runId));
+    projectPicks.set(runId, request);
+  }
+  return request;
 }
 
 /** Online courses picked for one completed analysis, the same way as certifications. */
