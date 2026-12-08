@@ -120,12 +120,14 @@ export function ResourcesView() {
                   || (key === "school_course" ? a.title.localeCompare(b.title, "en", { numeric: true }) : 0));
               if (!group.length && !hiddenTaken.length) return null;
               // Certifications, online courses and projects: the top picks up front, the rest under "More …".
-              // Student orgs have no picks, so the ones that close the most gaps go on top.
+              // Student orgs have no picks, so the ones that close the most gaps go on top. School courses
+              // keep their course-code order: the first few show, the rest fold under "More courses".
               const picked = key === "certification" || key === "online_course" || key === "project";
               const picking = picked ? pending[key] : false;
-              const split = picked || key === "student_org" ? splitTopPicks(group, picks, gaps, picking) : null;
+              const split = picked || key === "student_org" ? splitTopPicks(group, picks, gaps, picking)
+                : key === "school_course" ? { top: group.slice(0, TOP_PICKS), more: group.slice(TOP_PICKS) } : null;
               const shown = split ? split.top : group;
-              const plural = RESOURCE_TYPES[key].plural.toLowerCase();
+              const plural = key === "school_course" ? "courses" : RESOURCE_TYPES[key].plural.toLowerCase();
               return (
                 <section key={key} aria-labelledby={`type-${key}`}>
                   <div className="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -209,7 +211,7 @@ function FilterGroup<K extends string | null>({ title, options, value, onChange 
   );
 }
 
-/** Every certification, online course, project or student org not on top, in a collapsed list whose cards are only built once it's opened. */
+/** Every certification, online course, school course, project or student org not on top, in a collapsed list whose cards are only built once it's opened. */
 function MoreResources({ label, resources, gaps, picks, onTaken }: {
   label: string; resources: Resource[]; gaps: string[]; picks: ReadonlySet<string>; onTaken: (resource: Resource) => void;
 }) {
