@@ -22,7 +22,7 @@ import { ResumeCourseMatches, TakenButton, TakenUndo } from "@/components/resour
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { getCertificationPicks, getProjectPicks } from "@/lib/api/resources";
+import { getCertificationPicks, getOnlineCoursePicks, getProjectPicks } from "@/lib/api/resources";
 import { TOP_PICKS, rankGaps, splitTopPicks, withoutTaken } from "@/lib/career";
 import { cn } from "@/lib/utils";
 import type { JobFamily, Resource, ResourceType } from "@/types/api";
@@ -119,11 +119,11 @@ export function ResourcesView() {
                   // Courses by code ("COMP SCI 200" before "COMP SCI 300"), whatever order they were added in.
                   || (key === "school_course" ? a.title.localeCompare(b.title, "en", { numeric: true }) : 0));
               if (!group.length && !hiddenTaken.length) return null;
-              // Certifications and projects: the top picks up front, the rest under "More …". Student orgs
-              // have no picks, so the ones that close the most gaps go on top.
-              const picking = key === "certification" || key === "project" ? pending[key] : false;
-              const split = key === "certification" || key === "project" || key === "student_org"
-                ? splitTopPicks(group, picks, gaps, picking) : null;
+              // Certifications, online courses and projects: the top picks up front, the rest under "More …".
+              // Student orgs have no picks, so the ones that close the most gaps go on top.
+              const picked = key === "certification" || key === "online_course" || key === "project";
+              const picking = picked ? pending[key] : false;
+              const split = picked || key === "student_org" ? splitTopPicks(group, picks, gaps, picking) : null;
               const shown = split ? split.top : group;
               const plural = RESOURCE_TYPES[key].plural.toLowerCase();
               return (
@@ -209,7 +209,7 @@ function FilterGroup<K extends string | null>({ title, options, value, onChange 
   );
 }
 
-/** Every certification, project or student org not on top, in a collapsed list whose cards are only built once it's opened. */
+/** Every certification, online course, project or student org not on top, in a collapsed list whose cards are only built once it's opened. */
 function MoreResources({ label, resources, gaps, picks, onTaken }: {
   label: string; resources: Resource[]; gaps: string[]; picks: ReadonlySet<string>; onTaken: (resource: Resource) => void;
 }) {
@@ -233,19 +233,20 @@ function MoreResources({ label, resources, gaps, picks, onTaken }: {
 
 const NO_PICKS: ReadonlySet<string> = new Set();
 /**
- * Ids of the certifications and projects picked for the role's analysis, in pick order.
+ * Ids of the certifications, online courses and projects picked for the role's analysis, in pick order.
  * pending is true per type until its picks for this analysis have come back (or failed).
  */
 function usePicks(family: JobFamily, runId: string | null) {
   type Loaded = { key: string; ids: string[] };
   const [certifications, setCertifications] = useState<Loaded | null>(null);
+  const [onlineCourses, setOnlineCourses] = useState<Loaded | null>(null);
   const [projects, setProjects] = useState<Loaded | null>(null);
   const key = `${family}:${runId}`;
   useEffect(() => {
     if (!runId) return;
     let active = true;
-    // Each list loads on its own, so slow certification picks don't hold up the project picks.
-    // Either can fail on its own (it then counts as loaded with no picks); the catalog still shows everything.
+    // Each list loads on its own, so slow project picks don’t hold up the others.
+    // Any can fail on its own (it then counts as loaded with no picks); the catalog still shows everything.
     const load = (request: Promise<string[]>, set: (loaded: Loaded) => void) => {
       void request.then(
         (ids) => { if (active) set({ key, ids }); },
@@ -254,19 +255,24 @@ function usePicks(family: JobFamily, runId: string | null) {
     };
     load(getCertificationPicks(family).then((response) =>
       response.recommendations.map((pick) => pick.certification_id)), setCertifications);
+    load(getOnlineCoursePicks(runId).then((response) =>
+      response.recommendations.map((pick) => pick.resource_id)), setOnlineCourses);
     // A project pick's reason only restates the skills the card already lists under Closes, so it isn't kept.
     load(getProjectPicks(runId).then((response) =>
       response.recommendations.map((pick) => pick.project_id)), setProjects);
     return () => { active = false; };
   }, [family, runId, key]);
   const certificationPicks = certifications?.key === key ? certifications.ids : null;
+  const onlineCoursePicks = onlineCourses?.key === key ? onlineCourses.ids : null;
   const projectPicks = projects?.key === key ? projects.ids : null;
   const picks = useMemo(
-    () => (certificationPicks || projectPicks ? new Set([...(certificationPicks ?? []), ...(projectPicks ?? [])]) : NO_PICKS),
-    [certificationPicks, projectPicks],
+    () => (certificationPicks || onlineCoursePicks || projectPicks
+      ? new Set([...(certificationPicks ?? []), ...(onlineCoursePicks ?? []), ...(projectPicks ?? [])]) : NO_PICKS),
+    [certificationPicks, onlineCoursePicks, projectPicks],
   );
   return { picks, pending: {
     certification: runId !== null && certificationPicks === null,
+    online_course: runId !== null && onlineCoursePicks === null,
     project: runId !== null && projectPicks === null,
   } };
 }

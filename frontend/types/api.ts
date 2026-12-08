@@ -286,6 +286,11 @@ export type CertificationRecommendations = {
   recommendations: { certification_id: string; skill_ids: string[] }[];
 };
 
+/** POST /resources/online-courses/from-skill-gap: up to three online courses that cover different high-priority gaps. */
+export type OnlineCourseRecommendations = {
+  recommendations: { resource_id: string; skill_ids: string[] }[];
+};
+
 /** POST /resources/projects/from-skill-gap: up to three projects from data/projects.json. */
 export type ProjectRecommendations = {
   source: "agent" | "rules";
