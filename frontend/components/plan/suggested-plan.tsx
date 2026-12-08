@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Bookmark, Check, ChevronDown, CircleCheck, ListChecks, LoaderCircle, Plus, RotateCcw, X } from "lucide-react";
 
 import { RESOURCE_TYPES, ResourceIcon, skillLabel } from "@/components/career/route-parts";
-import { usePlan } from "@/components/plan/plan-provider";
+import { type SuggestedEntries, usePlan } from "@/components/plan/plan-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GapPicker } from "@/components/plan/gap-picker";
@@ -27,11 +27,17 @@ const names = (skillIds: string[]) => skillIds.map(skillLabel).join(", ");
 const delay = (ms: number) => ({ "--delay": `${ms}ms` }) as React.CSSProperties;
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
+/** "Add all" keeps the plan's order; a card added on its own slots in by gap like any saved resource. */
+const entriesFor = (plan: ActionPlan): SuggestedEntries => ({
+  steps: plan.steps.map((item) => item.resource_id),
+  alongside: plan.alongside.map((item) => item.resource_id),
+});
+
 /**
- * An optional suggested plan on the Action plan page. It asks the backend once when it opens; nothing in
- * the saved plan changes until the student adds a card or clicks "Save plan". Saving keeps the plan as a
- * saved plan (title, summary, steps with their reasons) and adds all its resources in its order; a card
- * added on its own slots in by gap like any saved resource.
+ * An optional suggested plan on the Action plan page. It asks the backend once when it opens; nothing changes
+ * until the student acts. Two separate actions: "Save plan" keeps it under Saved plans (title, summary, steps
+ * with their reasons) and leaves the plan as it is; "Add all to my plan" adds its steps to the plan in its
+ * order and saves no plan. A card added on its own slots in by gap like any saved resource.
  * gapOrder: the student's gaps, biggest first (rankGaps), to order the skills strip.
  * choose: the student first picks the gaps (GapPicker), and the plan is built for those only.
  */
@@ -41,7 +47,9 @@ export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
   const plan = usePlan();
   const [state, setState] = useState<State>(choose ? { status: "choosing" } : { status: "loading", stages: [] });
   const [picked, setPicked] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<"saving" | "adding" | null>(null);
+  // The suggestion that was saved; a new one (Change gaps, Try again) can be saved again.
+  const [savedFor, setSavedFor] = useState<ActionPlanSuggestions | null>(null);
   const controller = useRef<AbortController | null>(null);
 
   const load = useCallback((skillIds?: string[]) => {
@@ -85,12 +93,25 @@ export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
 
   const suggested = state.status === "ready" ? state.suggestions.plans[0] ?? null : null;
 
-  // Saved even when every resource is already in the plan: the saved plan keeps its own title, order and reasons.
+  const entries = suggested ? entriesFor(suggested) : null;
+  const allInPlan = Boolean(entries) && [...entries!.steps, ...entries!.alongside].every((id) => plan.saved.has(id));
+  const saved = state.status === "ready" && savedFor === state.suggestions;
+
+  // Saving keeps the panel open, so the student can still add the steps. It works even when every resource is
+  // already in the plan: the saved plan keeps its own title, order and reasons.
   const save = async () => {
     if (!suggested || state.status !== "ready") return;
-    setSaving(true);
+    setBusy("saving");
     const ok = await plan.savePlan(savedPlanBody(state.suggestions, suggested, gapOrder));
-    setSaving(false);
+    setBusy(null);
+    if (ok) setSavedFor(state.suggestions);
+  };
+  // Adding closes the panel, so the plan underneath shows the new order.
+  const addAll = async () => {
+    if (!entries) return;
+    setBusy("adding");
+    const ok = await plan.addSuggested(entries);
+    setBusy(null);
     if (ok) onClose();
   };
 
@@ -152,18 +173,23 @@ export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5">
           <p className="min-w-0 basis-60 text-sm/6 text-muted-foreground">
-            {state.suggestions.source === "rules" ? "Built from your gap ranking. Save it to keep it with your plans."
-              : "Add the steps you want, or save the whole plan."}
+            {state.suggestions.source === "rules" ? "Built from your gap ranking."
+              : "Save it for later, or add the steps to your plan now."}
           </p>
           <div className="flex flex-wrap gap-2">
-            {choose && <Button variant="ghost" size="lg" onClick={changeGaps} disabled={saving}>
+            {choose && <Button variant="ghost" size="lg" onClick={changeGaps} disabled={busy !== null}>
               <ListChecks data-icon="inline-start" />Change gaps
             </Button>}
-            <Button variant="ghost" size="lg" onClick={onClose} disabled={saving}>Dismiss</Button>
-            <Button size="lg" onClick={() => void save()} disabled={saving}>
-              {saving ? <LoaderCircle data-icon="inline-start" className="motion-safe:animate-spin" />
-                : <Bookmark data-icon="inline-start" />}
-              {saving ? "Saving…" : "Save plan"}
+            <Button variant="ghost" size="lg" onClick={onClose} disabled={busy !== null}>Dismiss</Button>
+            <Button variant="outline" size="lg" onClick={() => void save()} disabled={busy !== null || saved}>
+              {busy === "saving" ? <LoaderCircle data-icon="inline-start" className="motion-safe:animate-spin" />
+                : saved ? <Check data-icon="inline-start" /> : <Bookmark data-icon="inline-start" />}
+              {busy === "saving" ? "Saving…" : saved ? "Saved" : "Save plan"}
+            </Button>
+            <Button size="lg" onClick={() => void addAll()} disabled={busy !== null || allInPlan}>
+              {busy === "adding" ? <LoaderCircle data-icon="inline-start" className="motion-safe:animate-spin" />
+                : allInPlan ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
+              {allInPlan ? "All in your plan" : "Add all to my plan"}
             </Button>
           </div>
         </div>

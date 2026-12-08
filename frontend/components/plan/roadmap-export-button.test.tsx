@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.mocked(usePlan).mockReturnValue({ family: "data_analyst", status: "ready", resources,
     items: [planItem("sql-course")], saved: new Map(), pending: new Set(), justCompleted: null, justSaved: null,
     setStatus: vi.fn(), remove: vi.fn(), toggleSaved: vi.fn(),
-    savePlan: vi.fn().mockResolvedValue(true),
+    addSuggested: vi.fn(), savePlan: vi.fn().mockResolvedValue(true),
     savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn(), savedPlanPending: new Set(),
       archiveSavedPlan: vi.fn(), followSavedPlan: vi.fn(), deleteSavedPlan: vi.fn(), });
   vi.mocked(useTakenCourses).mockReturnValue({ ready: true, taken: new Set(), pending: new Set(),
@@ -58,6 +58,7 @@ describe("RoadmapExportButton", () => {
     expect(preview.print).toHaveBeenCalledOnce();
     expect(usePlan().setStatus).not.toHaveBeenCalled();
     expect(usePlan().savePlan).not.toHaveBeenCalled();
+    expect(usePlan().addSuggested).not.toHaveBeenCalled();
     expect(useSkillGapAnalysis().analyze).not.toHaveBeenCalled();
   });
 

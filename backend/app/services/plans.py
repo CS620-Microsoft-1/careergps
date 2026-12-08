@@ -55,8 +55,8 @@ def save_suggested(session: Session, user_id: uuid.UUID, family: str, steps: lis
 
 
 def apply_order(session: Session, user_id: uuid.UUID, family: str, steps: list[str], alongside: list[str]) -> None:
-    """save_suggested without its audit row or commit, so saving a named plan (app.services.saved_plans)
-    adds its snapshot and its resources in one transaction."""
+    """save_suggested without its audit row or commit, so adding a saved plan's steps
+    (app.services.saved_plans.follow) records its own audit row in the same transaction."""
     owned = (PlanItemRecord.user_id == user_id, PlanItemRecord.job_family == family)
     session.execute(update(PlanItemRecord).where(*owned, PlanItemRecord.position.is_not(None)).values(position=None))
     session.execute(insert(PlanItemRecord)

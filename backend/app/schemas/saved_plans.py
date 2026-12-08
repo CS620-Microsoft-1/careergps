@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.models.saved_plan import SUMMARY_MAX, TITLE_MAX
 from app.schemas.action_plans import MAX_SELECTED_GAPS, ActionPlanMode, ActionPlanSource
-from app.schemas.resources import Plan, Resource
+from app.schemas.resources import Resource
 from app.schemas.skill_gap_web import JobFamily
 from app.services.certifications.ranking import MAX_GAPS
 
@@ -111,12 +111,6 @@ class SavedPlanDetail(SavedPlanSummary):
     skill_gap_run_id: uuid.UUID
     steps: list[SavedPlanItem]
     alongside: list[SavedPlanItem]
-
-
-class SavedPlanCreated(BaseModel):
-    saved_plan: SavedPlanSummary
-    # The student's saved resources after the plan's were added, like PUT /plan/suggested returns.
-    plan: Plan
 
 
 class SavedPlanList(BaseModel):

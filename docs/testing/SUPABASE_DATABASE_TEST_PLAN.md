@@ -67,12 +67,12 @@ RLS is enabled on `public.users`, but the initial migration does not create user
 | DB-030 | Insert a result whose `user_id` or `job_family` differs from its run's | Rejected by `fk_skill_gap_results_run` | PASS (2026-11-13) |
 | DB-031 | Delete a résumé that has a Skill Gap run | The run, its branches and its results are deleted (cascade) | PASS (2026-11-13) |
 | DB-032 | Run one Skill Gap analysis through the app, then query its rows | 1 completed `skill_gap_runs` row with `report` and `match_score`; 3 `skill_gap_run_branches` rows with raw answers and tokens; one `skill_gap_results` row per core skill, with evidence for practice and knowledge skills | PASS (2026-11-13) |
-| DB-033 | Alembic after applying `7d3e9a1c5b28` (saved action plans) | `alembic current` shows `7d3e9a1c5b28 (head)`; `alembic check` reports no new operations | NOT RUN — not applied yet |
-| DB-034 | Inspect RLS on `saved_plans` | RLS is enabled | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
+| DB-033 | Alembic after applying `7d3e9a1c5b28` (saved action plans) | `alembic current` shows `7d3e9a1c5b28 (head)`; `alembic check` reports no new operations | PASS (2026-12-08) |
+| DB-034 | Inspect RLS on `saved_plans` | RLS is enabled | PASS (2026-12-08) |
 | DB-035 | Insert a `saved_plans` row with an unknown mode, source or role, a blank or 201-character title, no gaps, no steps, or `steps`/`alongside` that isn't a JSON array | Rejected by the `ck_saved_plans_*` constraints | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
-| DB-036 | Save a plan whose second step breaks a `plan_items` constraint | The whole save rolls back: no `saved_plans` row, no `plan_items` rows, no audit row | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
+| DB-036 | Save a plan (`saved_plans.create`), then add it with `follow` | Saving adds only the snapshot and its audit row; `plan_items` is unchanged until `follow` adds the steps with positions 1..N | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
 | DB-037 | Delete a test user that has saved plans | Their `saved_plans` rows are deleted (cascade) | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
-| DB-038 | Save a plan through the app, mark one of its steps done, then query | 1 `saved_plans` row with the plan's title, steps and reasons; its resources in `plan_items` with positions 1..N; `GET /plan/saved` shows the step counted as done | NOT RUN — after the migration is applied |
+| DB-038 | Save a plan through the app, add its steps with "Add all to my plan", mark one done, then query | 1 `saved_plans` row with the plan's title, steps and reasons; its resources in `plan_items` with positions 1..N only after "Add all"; `GET /plan/saved` shows the step counted as done | NOT RUN |
 
 ## Baseline automation
 
@@ -240,5 +240,5 @@ When a database-related PR changes the schema or security model:
 ### 2026-12-08 — Saved action plans (schema only)
 
 - Branch `feat/saved-action-plans` from `dev` (`196d086`); migration `7d3e9a1c5b28` revises `5c2e8f1a9d47` and creates `saved_plans` with RLS enabled. The offline SQL (`alembic upgrade 5c2e8f1a9d47:7d3e9a1c5b28 --sql`) matches the model's DDL.
-- `tests/test_plans_postgres.py` passed 13/13 (7 new) on a throwaway `postgres:17` container with every migration applied: the snapshot and its `plan_items` merge commit or roll back together (DB-036), newest-first listing, archive keeping the first `archived_at`, follow restoring the order with done items kept, delete keeping the resources, every `ck_saved_plans_*` rejection (DB-035), RLS on (DB-034) and cascade on user delete (DB-037). Only synthetic rows were used; the container was removed afterwards.
-- Not applied to the shared database; DB-033 and DB-038 stay NOT RUN until the database owner applies it after merge.
+- `tests/test_plans_postgres.py` passed 13/13 (7 new) on a throwaway `postgres:17` container with every migration applied: saving stores only the snapshot and `follow` adds the steps (DB-036), newest-first listing, archive keeping the first `archived_at`, follow restoring the order with done items kept, delete keeping the resources, every `ck_saved_plans_*` rejection (DB-035), RLS on (DB-034) and cascade on user delete (DB-037). Only synthetic rows were used; the container was removed afterwards.
+- Applied to the shared database before merge so the branch could be tried locally (the database owner's call): `alembic upgrade head` ran `5c2e8f1a9d47 -> 7d3e9a1c5b28`; `alembic current` shows `7d3e9a1c5b28 (head)` and `alembic check` reports no new operations (DB-033). RLS is enabled, all eight `ck_saved_plans_*` constraints, the user foreign key and `ix_saved_plans_user_family_saved_at` exist, and the table had 0 rows (DB-034). DB-038 stays NOT RUN until the live check.

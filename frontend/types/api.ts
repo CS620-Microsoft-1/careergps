@@ -414,7 +414,6 @@ export type SavedPlanDetail = SavedPlanSummary & {
   steps: SavedPlanItem[];
   alongside: SavedPlanItem[];
 };
-export type SavedPlanCreated = { saved_plan: SavedPlanSummary; plan: Plan };
 export type SavedPlanList = { job_family: JobFamily; saved_plans: SavedPlanSummary[] };
 
 /** The stages POST /resumes/analyze/stream reports. "ocr" appears only when a PDF page is an image. */

@@ -98,7 +98,7 @@ class RequestTests(unittest.TestCase):
 
 class FakeSavedPlans:
     """In-memory stand-in for the app.services.saved_plans storage functions, with the same rules.
-    Resources go to the FakePlans store, as the real create and follow add them to plan_items."""
+    follow adds resources to the FakePlans store, as the real one adds them to plan_items; create doesn't."""
 
     def __init__(self, plan_store: FakePlans) -> None:
         self.plan_store = plan_store
@@ -111,8 +111,6 @@ class FakeSavedPlans:
     def create(self, session, user_id, data):
         saved_plan = {**data, "id": uuid.uuid4(), "saved_at": datetime.now(UTC).isoformat(), "archived_at": None}
         self.rows[saved_plan["id"]] = (user_id, saved_plan)
-        self.plan_store.apply_order(session, user_id, data["job_family"], self._ids(data["steps"]),
-                                    self._ids(data["alongside"]))
         return dict(saved_plan)
 
     def list_for(self, session, user_id, family):
@@ -205,17 +203,21 @@ class SavedPlanApiTests(unittest.TestCase):
         self.assertEqual(401, self.client.get("/plan/saved?job_family=data_analyst").status_code)
         self.assertEqual(401, self.client.post("/plan/saved", json=plan_body()).status_code)
 
-    def test_saving_keeps_the_snapshot_and_adds_its_resources(self) -> None:
+    def test_saving_keeps_only_the_snapshot(self) -> None:
         response = self.save()
         self.assertEqual(201, response.status_code, response.text)
-        body = response.json()
-        summary = body["saved_plan"]
+        summary = response.json()
         self.assertEqual(("SQL first, then dashboards", "full", "agent", ["sql", "data_modeling", "data_analysis"]),
                          (summary["title"], summary["mode"], summary["source"], summary["skill_ids"]))
         self.assertEqual((0, 3, 0, "not_started", None),
                          (summary["done"], summary["total"], summary["percent"], summary["status"], summary["archived_at"]))
-        positions = {item["resource_id"]: item["position"] for item in body["plan"]["items"]}
-        self.assertEqual({"sqlbolt": 1, "uw-cs-564": 2, "uw-data-science-hub": None}, positions)
+        # The student's plan is unchanged: "Add all to my plan" or follow adds the steps.
+        self.assertEqual([], self.client.get("/plan?job_family=data_analyst", headers=self.headers).json()["items"])
+
+    def test_a_step_already_done_counts_when_the_plan_is_saved(self) -> None:
+        self.mark("sqlbolt")
+        summary = self.save().json()
+        self.assertEqual((1, 3, "in_progress"), (summary["done"], summary["total"], summary["status"]))
 
     def test_progress_and_status_follow_the_done_steps(self) -> None:
         self.save()
@@ -246,7 +248,7 @@ class SavedPlanApiTests(unittest.TestCase):
         self.assertEqual([], self.listed(headers=self.sign_up()))
 
     def test_detail_has_the_steps_in_order_with_reasons_and_cards(self) -> None:
-        plan_id = self.save().json()["saved_plan"]["id"]
+        plan_id = self.save().json()["id"]
         self.mark("sqlbolt")
         response = self.client.get(f"/plan/saved/{plan_id}", headers=self.headers)
         self.assertEqual(200, response.status_code, response.text)
@@ -259,7 +261,7 @@ class SavedPlanApiTests(unittest.TestCase):
         self.assertEqual(["uw-data-science-hub"], [item["resource_id"] for item in detail["alongside"]])
 
     def test_a_resource_that_left_the_catalog_has_no_card_and_does_not_count(self) -> None:
-        plan_id = self.save().json()["saved_plan"]["id"]
+        plan_id = self.save().json()["id"]
         catalog = [entry for entry in resources_for("data_analyst", "University of Wisconsin–Madison")
                    if entry["id"] != "uw-cs-564"]
         with patch("app.api.routes.saved_plans.resources_for", return_value=catalog):
@@ -279,7 +281,7 @@ class SavedPlanApiTests(unittest.TestCase):
         self.assertEqual(422, self.save(steps=[{"resource_id": "sqlbolt", "skill_ids": ["python"]}]).status_code)
 
     def test_archive_and_restore(self) -> None:
-        plan_id = self.save().json()["saved_plan"]["id"]
+        plan_id = self.save().json()["id"]
         archived = self.client.patch(f"/plan/saved/{plan_id}", json={"archived": True}, headers=self.headers)
         self.assertEqual(200, archived.status_code, archived.text)
         self.assertIsNotNone(archived.json()["archived_at"])
@@ -289,24 +291,29 @@ class SavedPlanApiTests(unittest.TestCase):
         self.assertEqual(422, self.client.patch(f"/plan/saved/{plan_id}", json={"status": "completed"},
                                                 headers=self.headers).status_code)
 
-    def test_follow_puts_the_plans_order_back(self) -> None:
-        first = self.save().json()["saved_plan"]["id"]
-        self.save(title="Other order", steps=[{"resource_id": "uw-cs-564", "skill_ids": ["sql"]},
-                                              {"resource_id": "sqlbolt", "skill_ids": ["sql"]}])
+    def test_follow_adds_the_steps_in_the_plans_order(self) -> None:
+        first = self.save().json()["id"]
+        self.mark("sqlbolt")
+        other = self.save(title="Other order", steps=[{"resource_id": "uw-cs-564", "skill_ids": ["sql"]},
+                                                      {"resource_id": "sqlbolt", "skill_ids": ["sql"]}]).json()["id"]
+        self.client.post(f"/plan/saved/{other}/follow", headers=self.headers)
         response = self.client.post(f"/plan/saved/{first}/follow", headers=self.headers)
         self.assertEqual(200, response.status_code, response.text)
         positions = {item["resource_id"]: item["position"] for item in response.json()["items"]}
         self.assertEqual({"sqlbolt": 1, "uw-cs-564": 2, "uw-data-science-hub": None}, positions)
+        statuses = {i["resource_id"]: i["status"] for i in response.json()["items"]}
+        self.assertEqual("done", statuses["sqlbolt"])  # done items stay done
 
     def test_follow_with_no_step_left_is_409(self) -> None:
-        plan_id = self.save().json()["saved_plan"]["id"]
+        plan_id = self.save().json()["id"]
         catalog = [entry for entry in resources_for("data_analyst", "University of Wisconsin–Madison")
                    if entry["id"] not in {"sqlbolt", "uw-cs-564"}]
         with patch("app.api.routes.saved_plans.resources_for", return_value=catalog):
             self.assertEqual(409, self.client.post(f"/plan/saved/{plan_id}/follow", headers=self.headers).status_code)
 
     def test_delete_keeps_the_saved_resources(self) -> None:
-        plan_id = self.save().json()["saved_plan"]["id"]
+        plan_id = self.save().json()["id"]
+        self.client.post(f"/plan/saved/{plan_id}/follow", headers=self.headers)
         self.mark("sqlbolt")
         self.assertEqual(204, self.client.delete(f"/plan/saved/{plan_id}", headers=self.headers).status_code)
         self.assertEqual([], self.listed())
@@ -316,7 +323,7 @@ class SavedPlanApiTests(unittest.TestCase):
         self.assertEqual(404, self.client.delete(f"/plan/saved/{plan_id}", headers=self.headers).status_code)
 
     def test_another_students_plan_is_404(self) -> None:
-        plan_id = self.save().json()["saved_plan"]["id"]
+        plan_id = self.save().json()["id"]
         other = self.sign_up()
         for method, path, body in (("get", f"/plan/saved/{plan_id}", None),
                                    ("patch", f"/plan/saved/{plan_id}", {"archived": True}),

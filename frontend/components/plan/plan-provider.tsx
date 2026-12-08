@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import { useTakenCourses } from "@/components/plan/taken-courses-provider";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { errorMessage } from "@/lib/api/client";
-import { getPlan, getResources, removePlanItem, setPlanItem } from "@/lib/api/resources";
+import { getPlan, getResources, removePlanItem, saveSuggestedPlan, setPlanItem } from "@/lib/api/resources";
 import {
   deleteSavedPlan as deleteSavedPlanRequest, followSavedPlan as followSavedPlanRequest, getSavedPlans,
   savePlan as createSavedPlan, setSavedPlanArchived,
@@ -38,9 +38,14 @@ type PlanContextValue = PlanState & {
   remove: (resourceId: string) => Promise<void>;
   toggleSaved: (resourceId: string) => Promise<void>;
   /**
-   * "Save plan" from a suggested plan: one request that keeps it as a saved plan and adds every item, ordering
-   * the steps 1..N and clearing older positions. Resolves false (with actionError set) when it fails; nothing
-   * is saved then.
+   * "Add all to my plan" from a suggested plan: one request that saves every item, orders the steps 1..N and
+   * clears older positions. Creates no saved plan. Resolves false (with actionError set) when it fails;
+   * nothing is saved then.
+   */
+  addSuggested: (plan: SuggestedEntries) => Promise<boolean>;
+  /**
+   * "Save plan" from a suggested plan: keeps it as a saved plan only; the plan's items are unchanged.
+   * Resolves false (with actionError set) when it fails.
    */
   savePlan: (body: SavedPlanCreate) => Promise<boolean>;
   /** Saved plans for the role, newest first (archived ones included), with their status and progress. */
@@ -51,12 +56,15 @@ type PlanContextValue = PlanState & {
   savedPlanPending: Set<string>;
   /** Archive a saved plan (shown under Archived) or restore it. Resolves false (actionError set) on failure. */
   archiveSavedPlan: (id: string, archived: boolean) => Promise<boolean>;
-  /** Make a saved plan's step order the current one again; the plan's items reorder. */
+  /** "Add to my plan": add a saved plan's steps to the plan in its order; the plan's items reorder. */
   followSavedPlan: (id: string) => Promise<boolean>;
   /** Delete a saved plan only; its resources stay in the plan. */
   deleteSavedPlan: (id: string) => Promise<boolean>;
   actionError?: string;
 };
+
+/** A suggested plan's resource ids: main-path steps in order, then alongside items. */
+export type SuggestedEntries = { steps: string[]; alongside: string[] };
 
 const PlanContext = createContext<PlanContextValue | null>(null);
 
@@ -165,21 +173,20 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
 
   const saved = useMemo(() => new Map(state.items.map((item) => [item.resource_id, item])), [state.items]);
 
-  const savePlan = useCallback(async (body: SavedPlanCreate) => {
+  const addSuggested = useCallback(async ({ steps, alongside }: SuggestedEntries) => {
     const family = state.family;
-    if (!family || body.job_family !== family) return false;
-    const ids = [...body.steps, ...body.alongside].map((item) => item.resource_id);
+    if (!family) return false;
+    const ids = [...steps, ...alongside];
     setPending((current) => new Set([...current, ...ids]));
     setActionError(undefined);
     try {
       // The backend returns the whole plan, since older items' positions change too.
-      const { saved_plan: created, plan } = await createSavedPlan(body);
+      const plan = await saveSuggestedPlan(family, steps, alongside);
       setState((current) => current.family !== family ? current : { ...current, items: plan.items });
-      setSavedPlans((current) => current.family !== family ? current
-        : { family, status: "ready", plans: [created, ...current.plans.filter((p) => p.id !== created.id)] });
+      // Done steps a saved plan shares are unchanged, so no saved plan's progress moves.
       return true;
     } catch (error) {
-      setActionError(errorMessage(error, "The plan could not be saved. Try again."));
+      setActionError(errorMessage(error, "The suggested plan could not be added. Try again."));
       return false;
     } finally {
       setPending((current) => {
@@ -228,6 +235,21 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
       setSavedPlans((current) => ({ ...current, plans: current.plans.filter((p) => p.id !== id) }));
     }), [trackSavedPlan]);
 
+  const savePlan = useCallback(async (body: SavedPlanCreate) => {
+    const family = state.family;
+    if (!family || body.job_family !== family) return false;
+    setActionError(undefined);
+    try {
+      const created = await createSavedPlan(body);
+      setSavedPlans((current) => current.family !== family ? current
+        : { family, status: "ready", plans: [created, ...current.plans.filter((p) => p.id !== created.id)] });
+      return true;
+    } catch (error) {
+      setActionError(errorMessage(error, "The plan could not be saved. Try again."));
+      return false;
+    }
+  }, [state.family]);
+
   const toggleSaved = useCallback(
     (resourceId: string) => saved.has(resourceId) ? remove(resourceId) : setStatus(resourceId, "saved"),
     [remove, saved, setStatus],
@@ -239,7 +261,7 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
     : { family: activeFamily, status: activeFamily ? "loading" as const : "idle" as const, resources: [], items: [] };
   return (
     <PlanContext value={{ ...current, saved: current === state ? saved : new Map(), pending, justCompleted, justSaved, setStatus, remove,
-      toggleSaved, savePlan, savedPlans: currentSavedPlans, refreshSavedPlans, savedPlanPending, archiveSavedPlan,
+      toggleSaved, addSuggested, savePlan, savedPlans: currentSavedPlans, refreshSavedPlans, savedPlanPending, archiveSavedPlan,
       followSavedPlan, deleteSavedPlan, actionError }}>
       {children}
     </PlanContext>

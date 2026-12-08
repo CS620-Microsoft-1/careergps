@@ -12,8 +12,7 @@ from app.api.deps import get_current_db_user, get_db
 from app.models import User
 from app.schemas.resources import Plan, Resource
 from app.schemas.saved_plans import (
-    SavedPlanCreate, SavedPlanCreated, SavedPlanDetail, SavedPlanItem, SavedPlanList, SavedPlanSummary,
-    SavedPlanUpdate,
+    SavedPlanCreate, SavedPlanDetail, SavedPlanItem, SavedPlanList, SavedPlanSummary, SavedPlanUpdate,
 )
 from app.schemas.skill_gap_web import JobFamily
 from app.services import plans, saved_plans
@@ -41,20 +40,17 @@ def _found(saved_plan: dict | None) -> dict:
     return saved_plan
 
 
-@router.post("", response_model=SavedPlanCreated, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=SavedPlanSummary, status_code=status.HTTP_201_CREATED)
 def save_plan(data: SavedPlanCreate, user: User = Depends(get_current_db_user),
-              db: Session = Depends(get_db)) -> SavedPlanCreated:
-    """Save a suggested plan as its own snapshot and add its resources to the student's list, like "Add all"."""
+              db: Session = Depends(get_db)) -> SavedPlanSummary:
+    """Save a suggested plan as a snapshot only. The student's plan is unchanged: "Add all to my plan"
+    (PUT /plan/suggested) or POST /plan/saved/{id}/follow adds the steps."""
     available = _catalog(data.job_family, user)
     if any(item.resource_id not in available for item in [*data.steps, *data.alongside]):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resource not found for this role")
     saved_plan = saved_plans.create(db, user.id, data.model_dump(mode="json"))
-    items = plans.items(db, user.id, data.job_family)
-    done = {item["resource_id"] for item in items if item["status"] == "done"}
-    return SavedPlanCreated(saved_plan=_summary(saved_plan, done, available),
-                            # Same filter as GET /plan.
-                            plan=Plan(job_family=data.job_family,
-                                      items=[item for item in items if item["resource_id"] in available]))
+    # Steps already on the plan and done count straight away.
+    return _summary(saved_plan, _done(db, user, data.job_family), available)
 
 
 @router.get("", response_model=SavedPlanList)
@@ -97,7 +93,7 @@ def update_saved_plan(plan_id: uuid.UUID, data: SavedPlanUpdate, user: User = De
 @router.post("/{plan_id}/follow", response_model=Plan)
 def follow_saved_plan(plan_id: uuid.UUID, user: User = Depends(get_current_db_user),
                       db: Session = Depends(get_db)) -> Plan:
-    """Make this plan's step order the current one again. Returns the student's saved resources."""
+    """Add this plan's steps to the student's plan, in its order ("Add to my plan"). Returns the whole plan."""
     saved_plan = _found(saved_plans.get(db, user.id, plan_id))
     family = saved_plan["job_family"]
     available = _catalog(family, user)

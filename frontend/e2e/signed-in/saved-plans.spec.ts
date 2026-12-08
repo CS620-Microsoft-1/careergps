@@ -30,7 +30,7 @@ async function screenshots(page: Page, testInfo: TestInfo, name: string) {
   await page.setViewportSize({ width: 1280, height: 900 });
 }
 
-test("saves a suggested plan and tracks its progress", async ({ page }, testInfo) => {
+test("saves a suggested plan, adds its steps separately and tracks its progress", async ({ page }, testInfo) => {
   const api = await mockApi(page);
   await page.goto("/plan");
   await page.getByRole("button", { name: "Suggest a plan" }).click();
@@ -38,13 +38,22 @@ test("saves a suggested plan and tracks its progress", async ({ page }, testInfo
   await expect(page.getByRole("heading", { name: "SQL first, then dashboards" })).toBeVisible();
   await page.getByRole("button", { name: "Save plan" }).click();
 
+  // Saving only adds the card: the panel stays open and the plan is still empty.
+  await expect(page.getByRole("button", { name: "Saved" })).toBeDisabled();
   const saved = card(page, "SQL first, then dashboards");
   await expect(saved).toContainText("Not started");
   await expect(saved).toContainText("0% · 0 of 4 steps done");
+  await expect(page.getByRole("heading", { name: "Your plan is empty" })).toBeVisible();
   const request = api.calls.find((call) => call.method === "POST" && call.path === "/plan/saved");
   expect(request?.body).toMatchObject({ title: "SQL first, then dashboards", mode: "full",
     steps: [{ resource_id: "sql-course", reason: "Learn joins and aggregates before you query real data." },
       { resource_id: "sql-project" }, { resource_id: "dashboard-course" }] });
+
+  // Adding the steps is separate, and creates no second card.
+  await page.getByRole("button", { name: "Add all to my plan" }).click();
+  await expect(page.getByRole("button", { name: "Mark done" }).first()).toBeVisible();
+  await expect(savedPlans(page).getByRole("listitem")).toHaveCount(1);
+  expect(api.calls.filter((call) => call.method === "POST" && call.path === "/plan/saved")).toHaveLength(1);
 
   // Marking the first step done on the main plan moves the saved plan's progress.
   await page.getByRole("button", { name: "Mark done" }).first().click();
@@ -53,7 +62,7 @@ test("saves a suggested plan and tracks its progress", async ({ page }, testInfo
   await screenshots(page, testInfo, "saved-plan-in-progress");
 });
 
-test("opens, follows, archives and deletes saved plans", async ({ page }, testInfo) => {
+test("opens, adds, archives and deletes saved plans", async ({ page }, testInfo) => {
   await mockApi(page, { savedPlans: [
     seed("SQL first", [["sql-course", "sql", "Learn joins first."], ["sql-project", "sql", "Prove it on real data."]],
       [["data-club", "dashboarding", "Show your work to peers."]]),
@@ -73,10 +82,10 @@ test("opens, follows, archives and deletes saved plans", async ({ page }, testIn
     /SQL for Data Analysis.*Learn joins first\./, /Analyze a public dataset with SQL.*Prove it on real data\./]);
   await page.keyboard.press("Escape");
 
-  // Follow: the plan takes this saved plan's order.
+  // Add to my plan: the plan gets this saved plan's steps in its order.
   await page.getByRole("button", { name: "Actions for SQL first" }).click();
-  await page.getByRole("menuitem", { name: "Follow this plan" }).click();
-  await expect(page.getByRole("status").filter({ hasText: "Your plan now follows “SQL first”." })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Add to my plan" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Added “SQL first” to your plan." })).toBeVisible();
   await expect(page.getByText("Now", { exact: true }).first()).toBeVisible();
 
   // Archive: folded under Archived.

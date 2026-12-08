@@ -1,8 +1,8 @@
 // Relative import (not "@/"), so node --test can load this file.
 import { apiDelete, apiGet, apiPatch, apiPost } from "./client.ts";
 import type {
-  ActionPlan, ActionPlanItem, ActionPlanSuggestions, JobFamily, Plan, SavedPlanCreate, SavedPlanCreated,
-  SavedPlanDetail, SavedPlanList, SavedPlanSummary,
+  ActionPlan, ActionPlanItem, ActionPlanSuggestions, JobFamily, Plan, SavedPlanCreate, SavedPlanDetail,
+  SavedPlanList, SavedPlanSummary,
 } from "@/types/api";
 
 // backend: app/api/routes/saved_plans.py
@@ -36,9 +36,9 @@ export function savedPlanBody(suggestions: ActionPlanSuggestions, plan: ActionPl
   };
 }
 
-/** Save a suggested plan as its own snapshot and add its resources to the plan, like "Add all". */
+/** Save a suggested plan as a snapshot only; the student's plan is unchanged ("Add all" adds the steps). */
 export function savePlan(body: SavedPlanCreate) {
-  return apiPost<SavedPlanCreated>("/plan/saved", { json: body });
+  return apiPost<SavedPlanSummary>("/plan/saved", { json: body });
 }
 
 /** The role's saved plans, newest first, archived ones included (archived_at set). */
@@ -55,7 +55,7 @@ export function setSavedPlanArchived(id: string, archived: boolean) {
   return apiPatch<SavedPlanSummary>(path(id), { json: { archived } });
 }
 
-/** Make this plan's step order the current one again. Returns the whole saved-resources plan. */
+/** Add this plan's steps to the student's plan in its order ("Add to my plan"). Returns the whole plan. */
 export function followSavedPlan(id: string) {
   return apiPost<Plan>(`${path(id)}/follow`);
 }

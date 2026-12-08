@@ -1,8 +1,9 @@
 """Saved action plans in saved_plans: named snapshots of a suggested plan, several per student and role.
 
-Saving a plan also adds its resources to plan_items (plans.apply_order, the same merge as "Add all"), in
-one transaction with its audit row. Status and progress are never stored: progress() computes them from
-the done state in plan_items, which is shared by every plan, so finishing a course counts in all of them.
+Saving a plan stores only the snapshot: the student's plan (plan_items) is unchanged until they add the steps,
+with "Add all to my plan" (PUT /plan/suggested) or later with follow(). Status and progress are never stored:
+progress() computes them from the done state in plan_items, which is shared by every plan, so finishing a
+course counts in all of them.
 
 Every function takes the owner's user id and finds nothing for anyone else's plan.
 """
@@ -45,12 +46,11 @@ def progress(saved_plan: dict, done_ids: Collection[str], available: Collection[
 
 
 def create(session: Session, user_id: uuid.UUID, data: dict) -> dict:
-    """Save a plan and add its resources to the student's list (steps first, in order), together."""
+    """Save a plan as a snapshot. The student's plan items are not touched."""
     family = data["job_family"]
     record = session.execute(insert(SavedPlanRecord).values(user_id=user_id, **data)
                              .returning(SavedPlanRecord)).scalar_one()
     saved_plan = _row(record)
-    plans.apply_order(session, user_id, family, _ids(data["steps"]), _ids(data["alongside"]))
     audit.record(session, "plan.saved", user_id=user_id, target=("saved_plan", saved_plan["id"]),
                  details={"job_family": family, "mode": data["mode"], "source": data["source"],
                           "steps": len(data["steps"]), "alongside": len(data["alongside"])})
@@ -90,8 +90,9 @@ def set_archived(session: Session, user_id: uuid.UUID, plan_id: uuid.UUID, archi
 
 
 def follow(session: Session, user_id: uuid.UUID, plan_id: uuid.UUID, available: Collection[str]) -> dict | None:
-    """Make this plan's order the current one again: re-add its resources still in the catalog and number its
-    steps 1..n, like saving it did. Done items stay done. Raises NothingToFollow if no step is left."""
+    """Add this plan's steps to the student's plan ("Add to my plan"): its resources still in the catalog are
+    saved and its steps numbered 1..n, like "Add all to my plan". Done items stay done. Raises NothingToFollow
+    if no step is left."""
     saved_plan = get(session, user_id, plan_id)
     if saved_plan is None:
         return None

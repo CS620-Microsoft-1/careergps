@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Archive, ArchiveRestore, Eye, LoaderCircle, MoreHorizontal, Route, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Eye, ListPlus, LoaderCircle, MoreHorizontal, Trash2 } from "lucide-react";
 
 import { usePlan } from "@/components/plan/plan-provider";
 import { SavedPlanDetail } from "@/components/plan/saved-plan-detail";
@@ -59,7 +59,7 @@ export function SavedPlans() {
 
   const follow = async (saved: SavedPlanSummary) => {
     setNotice("");
-    if (await plan.followSavedPlan(saved.id)) setNotice(`Your plan now follows “${saved.title}”.`);
+    if (await plan.followSavedPlan(saved.id)) setNotice(`Added “${saved.title}” to your plan.`);
   };
   const archive = async (saved: SavedPlanSummary, value: boolean) => {
     setNotice("");
@@ -80,7 +80,7 @@ export function SavedPlans() {
     <section aria-labelledby="saved-plans" className="grid gap-4">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 id="saved-plans" className="text-section">Saved plans</h2>
-        <p className="text-sm text-muted-foreground">Progress counts the steps you mark done on your plan.</p>
+        <p className="text-sm text-muted-foreground">Progress counts the steps you mark done on your plan. Add a saved plan to start it.</p>
       </div>
       <p role="status" className="text-sm text-muted-foreground empty:hidden">{notice}</p>
       {active.length > 0 && <ul aria-label="Saved plans" className="grid gap-4 md:grid-cols-2">{active.map(card)}</ul>}
@@ -141,7 +141,7 @@ function SavedPlanCard({ plan: saved, onOpen, onFollow, onArchive, onDelete }: {
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-52">
             <DropdownMenuItem onSelect={onOpen}><Eye aria-hidden />Open</DropdownMenuItem>
-            {!isArchived && <DropdownMenuItem onSelect={onFollow}><Route aria-hidden />Follow this plan</DropdownMenuItem>}
+            {!isArchived && <DropdownMenuItem onSelect={onFollow}><ListPlus aria-hidden />Add to my plan</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => onArchive(!isArchived)}>
               {isArchived ? <><ArchiveRestore aria-hidden />Restore</> : <><Archive aria-hidden />Archive</>}
             </DropdownMenuItem>

@@ -145,10 +145,9 @@ export async function mockApi(page: Page, options: Options = {}) {
     if (method === "POST" && path === "/plan/saved") {
       const created: StoredPlan = { body: body as SavedPlanCreate, id: `saved-${savedPlans.length + 1}`,
         saved_at: new Date().toISOString(), archived_at: null };
+      // Like the backend: a snapshot only, the plan items are unchanged.
       savedPlans.push(created);
-      applyOrder(created.body.steps.map((i) => i.resource_id), created.body.alongside.map((i) => i.resource_id));
-      return { status: 201, json: { saved_plan: summarize(created),
-        plan: { job_family: created.body.job_family, items } satisfies Plan } };
+      return { status: 201, json: summarize(created) };
     }
     if (method === "GET" && path === "/plan/saved") {
       const mine = savedPlans.filter((plan) => plan.body.job_family === family)

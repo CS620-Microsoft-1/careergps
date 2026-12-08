@@ -163,13 +163,13 @@ class PlansPostgresTests(unittest.TestCase):
             return connection.execute(text("SELECT action FROM audit_log WHERE user_id = :id ORDER BY created_at"),
                                       {"id": self.user_id}).scalars().all()
 
-    def test_saving_a_plan_keeps_the_snapshot_and_adds_its_resources(self) -> None:
+    def test_saving_a_plan_keeps_only_the_snapshot(self) -> None:
         self.set("mode-sql-tutorial", "saved")
         saved = self.save_plan()
         self.assertIsInstance(saved["id"], uuid.UUID)  # gen_random_uuid() default
         self.assertEqual(["Learn SQL first.", "Then model data."], [step["reason"] for step in saved["steps"]])
         self.assertIsNone(saved["archived_at"])
-        self.assertEqual({"sqlbolt": 1, "uw-cs-564": 2, "club": None, "mode-sql-tutorial": None}, self.positions())
+        self.assertEqual({"mode-sql-tutorial": None}, self.positions())  # the student's plan is unchanged
         with self.Session() as session:
             self.assertEqual([saved], saved_plans.list_for(session, self.user_id, "data_analyst"))
             self.assertEqual(saved, saved_plans.get(session, self.user_id, saved["id"]))
@@ -177,13 +177,9 @@ class PlansPostgresTests(unittest.TestCase):
             self.assertEqual([], saved_plans.list_for(session, self.user_id, "software_engineer"))
         self.assertEqual(["plan.item_saved", "plan.saved"], self.actions())
 
-    def test_a_failed_save_keeps_neither_the_snapshot_nor_the_resources(self) -> None:
+    def test_a_failed_save_keeps_nothing(self) -> None:
         with self.assertRaises(IntegrityError):
             self.save_plan(title=" ")  # the snapshot's CHECK fails
-        # The snapshot row is inserted, then a plan_items CHECK fails: the whole transaction rolls back.
-        with self.assertRaises(IntegrityError):
-            self.save_plan(steps=[{"resource_id": "sqlbolt", "skill_ids": ["sql"], "reason": ""},
-                                  {"resource_id": " ", "skill_ids": ["sql"], "reason": ""}])
         self.assertEqual([], self.items())
         with self.Session() as session:
             self.assertEqual([], saved_plans.list_for(session, self.user_id, "data_analyst"))
@@ -207,12 +203,15 @@ class PlansPostgresTests(unittest.TestCase):
             self.assertIsNone(saved_plans.set_archived(session, self.add_user(), saved["id"], True))
         self.assertEqual(["plan.saved", "plan.archived", "plan.unarchived"], self.actions())
 
-    def test_follow_puts_the_order_back_and_keeps_done(self) -> None:
+    def test_follow_adds_the_steps_in_order_and_keeps_done(self) -> None:
         first = self.save_plan()
         self.set("sqlbolt", "done")
-        self.save_plan(title="Other", steps=[{"resource_id": "uw-cs-564", "skill_ids": ["sql"], "reason": ""}],
-                       alongside=[])
-        self.assertEqual({"sqlbolt": None, "uw-cs-564": 1, "club": None}, self.positions())
+        other = self.save_plan(title="Other", steps=[{"resource_id": "uw-cs-564", "skill_ids": ["sql"], "reason": ""}],
+                               alongside=[])
+        self.assertEqual({"sqlbolt": None}, self.positions())  # saving added nothing
+        with self.Session() as session:
+            saved_plans.follow(session, self.user_id, other["id"], {"sqlbolt", "uw-cs-564", "club"})
+        self.assertEqual({"sqlbolt": None, "uw-cs-564": 1}, self.positions())
         with self.Session() as session:
             saved_plans.follow(session, self.user_id, first["id"], {"sqlbolt", "uw-cs-564", "club"})
             with self.assertRaises(saved_plans.NothingToFollow):
@@ -223,6 +222,7 @@ class PlansPostgresTests(unittest.TestCase):
     def test_delete_keeps_the_saved_resources(self) -> None:
         saved = self.save_plan()
         with self.Session() as session:
+            saved_plans.follow(session, self.user_id, saved["id"], {"sqlbolt", "uw-cs-564", "club"})
             self.assertFalse(saved_plans.remove(session, self.add_user(), saved["id"]))  # someone else's
             self.assertTrue(saved_plans.remove(session, self.user_id, saved["id"]))
             self.assertFalse(saved_plans.remove(session, self.user_id, saved["id"]))

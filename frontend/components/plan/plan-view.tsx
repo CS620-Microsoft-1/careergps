@@ -160,8 +160,8 @@ export function PlanView() {
             <p className="mt-2 text-sm/6 text-muted-foreground">
               {next?.skill ? `${skillLabel(next.skill)} is the biggest gap you saved a step for, so it comes first. ` : ""}
               After that, steps follow your gap ranking. Within one gap, projects and courses come before the
-              certifications they prepare you for. A plan you save keeps its order, and “Follow this plan” on a
-              saved plan brings its order back.
+              certifications they prepare you for. A suggested plan added with “Add all to my plan” keeps its
+              order, and so does a saved plan added with “Add to my plan”.
               Clubs and meetups run alongside everything else.
             </p>
           </section>

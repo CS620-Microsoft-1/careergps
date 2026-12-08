@@ -27,7 +27,7 @@ function mockPlan(plans: SavedPlanSummary[],
   { status = "ready", pending = [] }: { status?: "ready" | "error"; pending?: string[] } = {}) {
   vi.mocked(usePlan).mockReturnValue({
     family: "data_analyst", status: "ready", resources, items: [], saved: new Map(), pending: new Set(),
-    justCompleted: null, justSaved: null, setStatus: vi.fn(), remove: vi.fn(), toggleSaved: vi.fn(), savePlan: vi.fn(),
+    justCompleted: null, justSaved: null, setStatus: vi.fn(), remove: vi.fn(), toggleSaved: vi.fn(), addSuggested: vi.fn(), savePlan: vi.fn(),
     savedPlans: { family: "data_analyst", status, plans }, refreshSavedPlans: vi.fn(),
     savedPlanPending: new Set(pending), archiveSavedPlan, followSavedPlan, deleteSavedPlan,
   });
@@ -88,13 +88,14 @@ describe("SavedPlans", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Restored “Plan old”.");
   });
 
-  it("follows a plan and says so", async () => {
+  it("adds a saved plan's steps to the plan and says so", async () => {
     mockPlan([summary("a")]);
     render(<SavedPlans />);
-    await openMenu("Plan a");
-    await userEvent.click(screen.getByRole("menuitem", { name: "Follow this plan" }));
+    const items = await openMenu("Plan a");
+    expect(items.map((item) => item.textContent)).toEqual(["Open", "Add to my plan", "Archive", "Delete"]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Add to my plan" }));
     expect(followSavedPlan).toHaveBeenCalledWith("a");
-    expect(await screen.findByRole("status")).toHaveTextContent("Your plan now follows “Plan a”.");
+    expect(await screen.findByRole("status")).toHaveTextContent("Added “Plan a” to your plan.");
   });
 
   it("archives a plan", async () => {

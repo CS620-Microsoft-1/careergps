@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PlanProvider, usePlan } from "@/components/plan/plan-provider";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
-import { getPlan, getResources, removePlanItem, setPlanItem } from "@/lib/api/resources";
+import { getPlan, getResources, removePlanItem, saveSuggestedPlan, setPlanItem } from "@/lib/api/resources";
 import { deleteSavedPlan, followSavedPlan, getSavedPlans, savePlan, setSavedPlanArchived } from "@/lib/api/saved-plans";
 import { planItem, resources } from "@/test/fixtures";
 import type { SavedPlanCreate, SavedPlanSummary } from "@/types/api";
@@ -12,7 +12,7 @@ import type { SavedPlanCreate, SavedPlanSummary } from "@/types/api";
 vi.mock("@/components/skill-gaps/skill-gap-provider", () => ({ useSkillGapAnalysis: vi.fn() }));
 vi.mock("@/components/plan/taken-courses-provider", () => ({ useTakenCourses: () => ({ noteTaken: vi.fn() }) }));
 vi.mock("@/lib/api/resources", () => ({
-  getPlan: vi.fn(), getResources: vi.fn(), removePlanItem: vi.fn(), setPlanItem: vi.fn(),
+  getPlan: vi.fn(), getResources: vi.fn(), removePlanItem: vi.fn(), saveSuggestedPlan: vi.fn(), setPlanItem: vi.fn(),
 }));
 vi.mock("@/lib/api/saved-plans", () => ({
   deleteSavedPlan: vi.fn(), followSavedPlan: vi.fn(), getSavedPlans: vi.fn(), savePlan: vi.fn(), setSavedPlanArchived: vi.fn(),
@@ -42,6 +42,7 @@ function Probe() {
     <button onClick={() => void plan.followSavedPlan("a")}>follow</button>
     <button onClick={() => void plan.deleteSavedPlan("a")}>delete</button>
     <button onClick={() => void plan.savePlan(body)}>save</button>
+    <button onClick={() => void plan.addSuggested({ steps: ["sql-course", "sql-project"], alongside: [] })}>add all</button>
     <button onClick={() => void plan.setStatus("sql-course", "done")}>done</button>
     <button onClick={() => void plan.setStatus("sql-project", "saved")}>add</button>
     <button onClick={() => void plan.remove("sql-course")}>remove</button>
@@ -76,17 +77,27 @@ describe("PlanProvider saved plans", () => {
     expect(await screen.findByText("plan: ready")).toBeInTheDocument();
   });
 
-  it("adds a newly saved plan first and takes the plan's items from the response", async () => {
-    vi.mocked(savePlan).mockResolvedValue({
-      saved_plan: summary("new"),
-      plan: { job_family: "data_analyst", items: [planItem("sql-course"), planItem("sql-project")] },
-    });
+  it("adds a newly saved plan first and leaves the plan's items alone", async () => {
+    vi.mocked(savePlan).mockResolvedValue(summary("new"));
     renderProvider();
     await screen.findByText("saved plans: ready a:0");
     await userEvent.click(screen.getByRole("button", { name: "save" }));
     expect(savePlan).toHaveBeenCalledWith(body);
     expect(await screen.findByText("saved plans: ready new:0,a:0")).toBeInTheDocument();
-    expect(screen.getByText("items: sql-course=saved,sql-project=saved")).toBeInTheDocument();
+    expect(screen.getByText("items: sql-course=saved")).toBeInTheDocument();
+    expect(saveSuggestedPlan).not.toHaveBeenCalled();
+  });
+
+  it("adds all of a suggested plan's steps without saving a plan", async () => {
+    vi.mocked(saveSuggestedPlan).mockResolvedValue({ job_family: "data_analyst",
+      items: [{ ...planItem("sql-course"), position: 1 }, { ...planItem("sql-project"), position: 2 }] });
+    renderProvider();
+    await screen.findByText("saved plans: ready a:0");
+    await userEvent.click(screen.getByRole("button", { name: "add all" }));
+    expect(saveSuggestedPlan).toHaveBeenCalledWith("data_analyst", ["sql-course", "sql-project"], []);
+    expect(await screen.findByText("positions: sql-course@1,sql-project@2")).toBeInTheDocument();
+    expect(savePlan).not.toHaveBeenCalled();
+    expect(screen.getByText("saved plans: ready a:0")).toBeInTheDocument();
   });
 
   it("keeps everything as it was when saving fails", async () => {

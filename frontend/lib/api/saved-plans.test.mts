@@ -59,9 +59,9 @@ it("keeps every gap a step closes, and puts gaps missing from the ranking last",
 });
 
 it("saves a plan with one POST", async () => {
-  const calls = recordFetch(201, { saved_plan: { id: "p1" }, plan: { items: [] } });
+  const calls = recordFetch(201, { id: "p1" });
   const body = savedPlanBody(suggestions, plan);
-  assert.deepEqual(await savePlan(body), { saved_plan: { id: "p1" }, plan: { items: [] } });
+  assert.deepEqual(await savePlan(body), { id: "p1" });
   assert.ok(calls[0].url.endsWith("/plan/saved"));
   assert.equal(calls[0].init.method, "POST");
   assert.deepEqual(sent(calls[0].init), body);

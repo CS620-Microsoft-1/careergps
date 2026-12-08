@@ -1193,12 +1193,12 @@ Each item has a mentor-voice `reason`, or `""` when there is none (rule plan, fi
 then shows only the skills it closes. `covered_skill_ids`, `project_hours` and `uncovered_skill_ids`
 are computed in Python, never by the Agent.
 
-**Saving it.** "Save plan" calls `POST /plan/saved` (see [Saved action plans](#saved-action-plans)): in
-one transaction it keeps the plan as a snapshot and adds its resources to `plan_items`. Every saved item of
-the role loses its `plan_items.position` (migration `87997d3ab0f7`), new ids are saved, and `steps` get
-positions 1..N. Done items stay done. Any id not in the student's resources → 404 and nothing is saved.
-`PUT /plan/items/{id}` (one card) never sets a position, so a single step slots in by gap.
-`PUT /plan/suggested` does the same merge without a snapshot; the app no longer calls it.
+**Saving it.** Two separate buttons. "Add all to my plan" calls `PUT /plan/suggested` (`job_family`, `steps`,
+`alongside`) once: in one transaction, every saved item of the role loses its `plan_items.position`
+(migration `87997d3ab0f7`), new ids are saved, and `steps` get positions 1..N. Done items stay done. Any id not
+in the student's resources → 404 and nothing is saved. It creates no saved plan. "Save plan" calls
+`POST /plan/saved` and only keeps the snapshot (see [Saved action plans](#saved-action-plans)); the student's
+plan is unchanged. `PUT /plan/items/{id}` (one card) never sets a position, so a single step slots in by gap.
 
 **Flow** (`services/action_plans/`):
 
@@ -1252,17 +1252,19 @@ lists of `{resource_id, skill_ids, reason}` in order. A snapshot never changes a
 
 | Endpoint | Does |
 | --- | --- |
-| `POST /plan/saved` | Save a plan and add its resources to `plan_items` (`plans.apply_order`), in one transaction. 201 with the card and the updated plan; 404 for a resource not in the student's catalog; 422 if an item closes a gap the plan wasn't built for |
+| `POST /plan/saved` | Save a plan as a snapshot only; `plan_items` is unchanged. 201 with the card; 404 for a resource not in the student's catalog; 422 if an item closes a gap the plan wasn't built for |
 | `GET /plan/saved?job_family=` | The role's plans, newest first, archived ones included |
 | `GET /plan/saved/{id}` | One plan with each step's resource card (`null` if it left the catalog) and done state |
 | `PATCH /plan/saved/{id}` | `{"archived": true/false}`; archiving again keeps the first `archived_at` |
-| `POST /plan/saved/{id}/follow` | Make this plan's step order the current one again; 409 if none of its steps is left |
+| `POST /plan/saved/{id}/follow` | "Add to my plan": add this plan's steps to `plan_items` in its order, like "Add all" (`plans.apply_order`); 409 if none of its steps is left |
 | `DELETE /plan/saved/{id}` | Delete the snapshot only; its resources and their done state stay |
 
 - **Status and progress are computed, never stored.** Done state belongs to the resource
   (`plan_items.status`), so finishing a course counts in every plan that has it. `total` counts the plan's
   steps and alongside items still in the student's catalog; `done` those marked done; `percent` is rounded.
   Status: `not_started` (0 done), `in_progress`, `completed` (all done). Archiving is separate (`archived_at`).
+  A plan that is only saved stays at 0% until its steps are on the plan and marked done (a step already done
+  counts at once).
 - Another student's plan id is a 404. `skill_gap_run_id` is provenance only, not a foreign key: runs go
   with their résumé, and a saved plan outlives a new upload. Deleting the account deletes its saved plans.
 - The browser sends the suggestion it shows (`savedPlanBody` in `frontend/lib/api/saved-plans.ts`); it is
