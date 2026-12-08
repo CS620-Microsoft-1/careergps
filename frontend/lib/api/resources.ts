@@ -1,6 +1,7 @@
 import { apiDelete, apiGet, apiPost, apiPut } from "@/lib/api/client";
 import type {
-  CertificationRecommendations, JobFamily, Plan, PlanItem, PlanStatus, ProjectRecommendations, ResourceList,
+  CertificationRecommendations, JobFamily, OnlineCourseRecommendations, Plan, PlanItem, PlanStatus, ProjectRecommendations,
+  ResourceList,
 } from "@/types/api";
 
 // backend: app/api/routes/resources.py
@@ -56,4 +57,9 @@ export function getProjectPicks(runId: string) {
     projectPicks.set(runId, request);
   }
   return request;
+}
+
+/** Online courses picked for one completed analysis, the same way as certifications. */
+export function getOnlineCoursePicks(runId: string) {
+  return apiPost<OnlineCourseRecommendations>("/resources/online-courses/from-skill-gap", { json: { run_id: runId } });
 }

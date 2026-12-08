@@ -224,6 +224,19 @@ class ThreeAgentFullFlowTests(unittest.TestCase):
                 self.assertFalse(unscored & {skill for pick in picks for skill in pick["skill_ids"]})
                 listed = self.client.get("/resources", params={"job_family": family}, headers=self.headers)
                 self.assertEqual(listed.status_code, 200, listed.text)
+                courses = self.client.post("/resources/online-courses/from-skill-gap", json={"run_id": run["id"]},
+                                           headers=self.headers)
+                self.assertEqual(courses.status_code, 200, courses.text)
+                course_picks = courses.json()["recommendations"]
+                online = {r["id"] for r in listed.json()["resources"] if r["type"] == "online_course"}
+                self.assertTrue(0 < len(course_picks) <= 3)
+                self.assertTrue({pick["resource_id"] for pick in course_picks} <= online)
+                # Each pick closes a gap the ones before it don't, so the three never all teach one skill.
+                covered: set[str] = set()
+                for pick in course_picks:
+                    self.assertTrue(set(pick["skill_ids"]) - covered, pick)
+                    covered.update(pick["skill_ids"])
+                self.assertFalse(unscored & covered)
                 resource = next(r for r in listed.json()["resources"] if r["type"] == "project")
                 saved = self.client.put("/plan/items/" + resource["id"], json={"job_family": family}, headers=self.headers)
                 self.assertEqual(saved.status_code, 200, saved.text)

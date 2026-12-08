@@ -1073,6 +1073,11 @@ reads the project seed files. A catalog with all project rows deactivated stays 
   0.7 (`STRONG_STRENGTH` in `frontend/lib/career.ts`); stronger skills are strengths and never drive
   a pick. If the catalog cannot be read (for example a local data file), the endpoint answers 503.
   The Resources page shows those three first and the rest of the catalog under "More certifications".
+- Online course recommendations (`POST /resources/online-courses/from-skill-gap` with a `run_id`)
+  use the same rule (`cover` in `ranking.py`) over the role's online courses, so the three picks
+  cover different high-priority gaps instead of all teaching one skill. The run checks are the same
+  as for project picks (owner, current résumé, completed). The page shows them first and the rest
+  under "More online courses".
 - The API caches what it reads for 5 minutes (`app/services/catalog_store.py`). While the tables are
   missing or all three are empty, it reads `data/certifications.json` and `data/resources.yaml`
   instead and logs a warning. On other database errors it keeps the last catalog it read, or answers

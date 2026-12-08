@@ -4,6 +4,7 @@ import { actionPlanSuggestions, destinations, market, planItem, resources, resum
 import type {
   CertificationRecommendations,
   JobFamily,
+  OnlineCourseRecommendations,
   Plan,
   PlanItem,
   ProjectRecommendations,
@@ -121,6 +122,9 @@ export async function mockApi(page: Page, options: Options = {}) {
       return ok({ job_family: family, skill_gap_run_id: run.id, generated_at: run.created_at,
         recommendations: (options.certificationPicks ?? []).map((certification_id) => ({ certification_id, skill_ids: [] })),
       } satisfies CertificationRecommendations);
+    }
+    if (method === "POST" && path === "/resources/online-courses/from-skill-gap") {
+      return ok({ recommendations: [] } satisfies OnlineCourseRecommendations);
     }
     if (method === "POST" && path === "/action-plans/suggestions") return ok(actionPlanSuggestions);
     if (method === "POST" && path === "/action-plans/suggestions/stream") {

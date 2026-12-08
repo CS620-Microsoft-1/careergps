@@ -16,6 +16,7 @@ from app.schemas.resources import Plan, PlanItem, PlanItemUpdate, ResourceList, 
 from app.schemas.skill_gap_web import JobFamily
 from app.services import plans
 from app.services.accounts import AccountService
+from app.services.certifications.ranking import cover, top_gaps
 from app.services.resources import FAMILY_TO_CATALOG, resources_for
 from app.services.student_courses import record_done_course
 from app.services.resources_agent import rank_projects, recommend_projects
@@ -116,16 +117,14 @@ def inputs_from_report(report: dict, family: str) -> dict:
     return {"career_path": FAMILY_TO_CATALOG[family], "existing_skills": [], "skill_gaps": gaps, "verified_skill_gaps": verified_skill_gaps}
 
 
-@router.post("/resources/projects/from-skill-gap")
-def projects_from_skill_gap(
-    request: RunProjectRequest,
-    user: User = Depends(get_current_db_user),
-    accounts: AccountService = Depends(get_account_service),
-    manager: SkillGapRunManager = Depends(get_skill_gap_run_manager),
-    cache: RunCache = Depends(get_run_cache),
-):
+class RunOnlineCourseRequest(BaseModel):
+    run_id: str = Field(min_length=1)
+
+
+def _completed_run(run_id: str, user: User, accounts: AccountService, manager: SkillGapRunManager):
+    """The user's completed analysis for the résumé its role uses now, or the HTTP error saying why not."""
     try:
-        run = manager.get(request.run_id, user_id=user.id)
+        run = manager.get(run_id, user_id=user.id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Analysis run not found.") from None
     except (OSError, ValueError):
@@ -138,6 +137,34 @@ def projects_from_skill_gap(
         raise HTTPException(status_code=409, detail="Skill-gap analysis failed. Run it again.")
     if run.status != "completed" or not isinstance(run.report, dict):
         raise HTTPException(status_code=409, detail="Skill-gap analysis is not complete.")
+    return run
+
+
+@router.post("/resources/online-courses/from-skill-gap")
+def online_courses_from_skill_gap(
+    request: RunOnlineCourseRequest,
+    user: User = Depends(get_current_db_user),
+    accounts: AccountService = Depends(get_account_service),
+    manager: SkillGapRunManager = Depends(get_skill_gap_run_manager),
+):
+    """Up to three online courses, picked like certifications: together they cover the most
+    high-priority gaps, so the picks don't all teach the same skill. No model call."""
+    run = _completed_run(request.run_id, user, accounts, manager)
+    courses = [(entry["id"], entry["skills"]) for entry in resources_for(run.job_family, user.university)
+               if entry["type"] == "online_course"]
+    picks = cover(courses, top_gaps(run.report))
+    return {"recommendations": [{"resource_id": identifier, "skill_ids": skill_ids} for identifier, skill_ids in picks]}
+
+
+@router.post("/resources/projects/from-skill-gap")
+def projects_from_skill_gap(
+    request: RunProjectRequest,
+    user: User = Depends(get_current_db_user),
+    accounts: AccountService = Depends(get_account_service),
+    manager: SkillGapRunManager = Depends(get_skill_gap_run_manager),
+    cache: RunCache = Depends(get_run_cache),
+):
+    run = _completed_run(request.run_id, user, accounts, manager)
     accounts.end_reads()  # the resources Agent can take tens of seconds; don't hold a transaction
     try:
         inputs = inputs_from_report(run.report, run.job_family)

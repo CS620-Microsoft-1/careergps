@@ -1,4 +1,4 @@
-"""Pick the gap skills worth covering and rank certifications by the gap skills they cover."""
+"""Pick the gap skills worth covering and rank certifications (and online courses) by the gap skills they cover."""
 from app.schemas.certifications import Certification, CertificationRecommendation
 
 MAX_GAPS = 8
@@ -21,21 +21,32 @@ def top_gaps(report: dict, limit: int = MAX_GAPS) -> list[dict]:
              "priority": skill["priority"]} for skill in gaps[:limit]]
 
 
-def rank(certifications: list[Certification], family: str, gaps: list[dict],
-         limit: int = MAX_RECOMMENDATIONS) -> list[CertificationRecommendation]:
-    """Greedy cover: each pick adds the most not-yet-covered gap priority, so picks don't repeat one skill."""
+def cover(items: list[tuple[str, list[str]]], gaps: list[dict],
+          limit: int = MAX_RECOMMENDATIONS) -> list[tuple[str, list[str]]]:
+    """Greedy cover: each pick adds the most not-yet-covered gap priority, so picks don't repeat one skill.
+
+    items are (id, skill ids) in catalog order, which breaks ties. Returns (id, the gap skills it covers).
+    """
     priority = {gap["skill_id"]: gap["priority"] for gap in gaps}
-    remaining = list(certifications)
+    remaining = list(items)
     covered: set[str] = set()
     picks = []
     while remaining and len(picks) < limit:
-        def gain(item: Certification) -> float:
-            return sum(priority[skill] for skill in (set(item.skills[family]) & priority.keys()) - covered)
+        def gain(item: tuple[str, list[str]]) -> float:
+            return sum(priority[skill] for skill in (set(item[1]) & priority.keys()) - covered)
         best = max(remaining, key=lambda item: (gain(item), -remaining.index(item)))
         if gain(best) <= 0:
             break
-        skill_ids = [skill for skill in best.skills[family] if skill in priority]
-        picks.append(CertificationRecommendation(certification_id=best.id, skill_ids=skill_ids))
+        skill_ids = [skill for skill in best[1] if skill in priority]
+        picks.append((best[0], skill_ids))
         covered.update(skill_ids)
         remaining.remove(best)
     return picks
+
+
+def rank(certifications: list[Certification], family: str, gaps: list[dict],
+         limit: int = MAX_RECOMMENDATIONS) -> list[CertificationRecommendation]:
+    """The certifications that cover the most high-priority gaps between them (see cover)."""
+    picks = cover([(item.id, item.skills[family]) for item in certifications], gaps, limit)
+    return [CertificationRecommendation(certification_id=identifier, skill_ids=skill_ids)
+            for identifier, skill_ids in picks]
