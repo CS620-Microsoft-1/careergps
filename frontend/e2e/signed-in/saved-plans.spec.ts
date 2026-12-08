@@ -33,7 +33,7 @@ async function screenshots(page: Page, testInfo: TestInfo, name: string) {
 test("saves a suggested plan, adds its steps separately and tracks its progress", async ({ page }, testInfo) => {
   const api = await mockApi(page);
   await page.goto("/plan");
-  await page.getByRole("button", { name: "Suggest a plan" }).click();
+  await page.getByRole("button", { name: "Suggest a plan", exact: true }).click();
   await page.getByRole("menuitem", { name: /All your gaps|Your top/ }).click();
   await expect(page.getByRole("heading", { name: "SQL first, then dashboards" })).toBeVisible();
   await page.getByRole("button", { name: "Save plan" }).click();

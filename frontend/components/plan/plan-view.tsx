@@ -115,7 +115,11 @@ export function PlanView() {
       : !snapshot && error ? <p role="alert" className="rounded-2xl bg-danger-soft p-6">{error}</p>
       : !snapshot ? <p className="rounded-2xl border border-border bg-card p-6">Upload your résumé first. <Link href="/onboarding" className="font-bold underline">Upload résumé</Link></p>
       : plan.status === "error" ? <p role="alert" className="rounded-2xl bg-danger-soft p-6">{plan.error}</p>
-      : total === 0 ? <div className="grid gap-6"><div className="grid justify-items-center gap-3 rounded-2xl border border-border bg-card px-6 py-14 text-center">
+      // One layout for an empty and a filled plan, so Saved plans stays mounted (and keeps its notice) when
+      // "Add to my plan" fills an empty plan or the last step is removed.
+      : <div className="grid gap-6">
+        {plan.actionError && <p role="alert" className="text-sm text-destructive">{plan.actionError}</p>}
+        {total === 0 ? <div className="grid justify-items-center gap-3 rounded-2xl border border-border bg-card px-6 py-14 text-center">
         <h2 className="text-section">Your plan is empty</h2>
         <p className="max-w-md text-muted-foreground">Save a few courses, projects or clubs that close your gaps. We’ll order them so the biggest gap comes first.</p>
         <Button asChild size="lg" className="mt-2"><Link href={gaps[0] ? `/resources?gap=${gaps[0]}` : "/resources"}>Browse resources<ArrowRight data-icon="inline-end" /></Link></Button>
@@ -129,12 +133,7 @@ export function PlanView() {
           </>}
         </p>}
       </div>
-        {/* Saved plans stay reachable even after every step was removed. */}
-        <SavedPlans />
-      </div>
-      : <div className="grid gap-6">
-        {plan.actionError && <p role="alert" className="text-sm text-destructive">{plan.actionError}</p>}
-        <div className="grid gap-4 md:grid-cols-2">
+        : <div className="grid gap-4 md:grid-cols-2">
           <div className="flex items-center gap-4 rounded-2xl border border-border bg-card px-6 py-5 shadow-card">
             <MatchRing value={ordered.done.length / total} size={52} stroke={6} label={null} className="[&_p]:hidden" />
             <div><p className="font-mono text-xl font-medium"><NumberFlow value={ordered.done.length} {...numberTiming(280)} /> of <NumberFlow value={total} {...numberTiming(280)} /></p><p className="text-sm text-muted-foreground">steps done</p></div>
@@ -146,10 +145,12 @@ export function PlanView() {
               <p className="text-sm text-muted-foreground">{next.skill ? `Closes ${skillLabel(next.skill)}` : RESOURCE_TYPES[next.resource.type].label}</p>
             </> : <p className="mt-1 font-bold">{ordered.alongside.length ? "Keep up your ongoing steps" : "Every saved step is done"}</p>}
           </div>
-        </div>
+        </div>}
 
+        {/* Saved plans stay reachable even after every step was removed. */}
         <SavedPlans />
 
+        {total > 0 && <>
         <MotionConfig reducedMotion="user" transition={STEP_MOVE}>
           {view === "flowchart" ? <Flowchart ordered={ordered} role={role} /> : <PlanList ordered={ordered} />}
         </MotionConfig>
@@ -171,6 +172,7 @@ export function PlanView() {
             <Link href="/resources" className="mt-3 inline-block font-bold underline">Manage saved resources</Link>
           </section>
         </div>
+        </>}
       </div>}
   </>;
 }
