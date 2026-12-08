@@ -359,6 +359,7 @@ class ManagerWithDbRunStorePostgresTests(_PostgresCase):
             manager.close()
 
 
+@unittest.skipUnless(TEST_DATABASE_URL, "set TEST_DATABASE_URL to a throwaway Postgres to run")
 class DbRunCachePostgresTests(_PostgresCase):
     def test_round_trip_first_answer_wins_and_the_run_cascade_removes_it(self) -> None:
         state = self.state()
