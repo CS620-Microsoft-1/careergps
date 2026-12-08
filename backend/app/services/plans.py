@@ -47,6 +47,16 @@ def save_suggested(session: Session, user_id: uuid.UUID, family: str, steps: lis
     """Add a suggested action plan in one transaction. Its steps get positions 1..n in order; every other
     item of the role loses its position, so an earlier suggested plan no longer sorts ahead. Items already
     saved keep their status, so done items stay done."""
+    apply_order(session, user_id, family, steps, alongside)
+    audit.record(session, "plan.suggested_saved", user_id=user_id,
+                 details={"job_family": family, "steps": len(steps), "alongside": len(alongside)})
+    session.commit()
+    return items(session, user_id, family)
+
+
+def apply_order(session: Session, user_id: uuid.UUID, family: str, steps: list[str], alongside: list[str]) -> None:
+    """save_suggested without its audit row or commit, so saving a named plan (app.services.saved_plans)
+    adds its snapshot and its resources in one transaction."""
     owned = (PlanItemRecord.user_id == user_id, PlanItemRecord.job_family == family)
     session.execute(update(PlanItemRecord).where(*owned, PlanItemRecord.position.is_not(None)).values(position=None))
     session.execute(insert(PlanItemRecord)
@@ -56,10 +66,6 @@ def save_suggested(session: Session, user_id: uuid.UUID, family: str, steps: lis
     order = {resource_id: index for index, resource_id in enumerate(steps, start=1)}
     session.execute(update(PlanItemRecord).where(*owned, PlanItemRecord.resource_id.in_(steps))
                     .values(position=case(order, value=PlanItemRecord.resource_id)))
-    audit.record(session, "plan.suggested_saved", user_id=user_id,
-                 details={"job_family": family, "steps": len(steps), "alongside": len(alongside)})
-    session.commit()
-    return items(session, user_id, family)
 
 
 def remove(session: Session, user_id: uuid.UUID, family: str, resource_id: str) -> None:

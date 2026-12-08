@@ -1,4 +1,4 @@
-"""plan_items against a real, throwaway Postgres with the real migrations.
+"""plan_items and saved_plans against a real, throwaway Postgres with the real migrations.
 
 Skipped unless CGPS_TEST_DATABASE_URL is set, so CI (no database) skips it. Never point it at the
 shared Supabase database: it drops and recreates the public and auth schemas. For example:
@@ -17,7 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import BACKEND_ROOT
-from app.services import plans
+from app.services import plans, saved_plans
 
 DATABASE_URL = os.environ.get("CGPS_TEST_DATABASE_URL")
 
@@ -46,7 +46,7 @@ class PlansPostgresTests(unittest.TestCase):
 
     def setUp(self) -> None:
         with self.engine.begin() as connection:
-            connection.execute(text("TRUNCATE plan_items, audit_log, users, auth.users CASCADE"))
+            connection.execute(text("TRUNCATE saved_plans, plan_items, audit_log, users, auth.users CASCADE"))
         self.user_id = self.add_user()
 
     def add_user(self) -> uuid.UUID:
@@ -143,6 +143,110 @@ class PlansPostgresTests(unittest.TestCase):
         with self.engine.begin() as connection:  # deleting the account deletes its plan
             connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": self.user_id})
         self.assertEqual([], self.items())
+
+    # ── saved_plans ─────────────────────────────────────────────────────────────────────────────
+
+    def plan_data(self, **changes):
+        return {"job_family": "data_analyst", "title": "SQL first", "summary": "SQL is your biggest gap.",
+                "mode": "full", "skill_ids": ["sql", "data_analysis"], "source": "agent",
+                "skill_gap_run_id": str(uuid.uuid4()),
+                "steps": [{"resource_id": "sqlbolt", "skill_ids": ["sql"], "reason": "Learn SQL first."},
+                          {"resource_id": "uw-cs-564", "skill_ids": ["sql"], "reason": "Then model data."}],
+                "alongside": [{"resource_id": "club", "skill_ids": ["data_analysis"], "reason": ""}], **changes}
+
+    def save_plan(self, **changes):
+        with self.Session() as session:
+            return saved_plans.create(session, self.user_id, self.plan_data(**changes))
+
+    def actions(self):
+        with self.engine.connect() as connection:
+            return connection.execute(text("SELECT action FROM audit_log WHERE user_id = :id ORDER BY created_at"),
+                                      {"id": self.user_id}).scalars().all()
+
+    def test_saving_a_plan_keeps_the_snapshot_and_adds_its_resources(self) -> None:
+        self.set("mode-sql-tutorial", "saved")
+        saved = self.save_plan()
+        self.assertIsInstance(saved["id"], uuid.UUID)  # gen_random_uuid() default
+        self.assertEqual(["Learn SQL first.", "Then model data."], [step["reason"] for step in saved["steps"]])
+        self.assertIsNone(saved["archived_at"])
+        self.assertEqual({"sqlbolt": 1, "uw-cs-564": 2, "club": None, "mode-sql-tutorial": None}, self.positions())
+        with self.Session() as session:
+            self.assertEqual([saved], saved_plans.list_for(session, self.user_id, "data_analyst"))
+            self.assertEqual(saved, saved_plans.get(session, self.user_id, saved["id"]))
+            self.assertIsNone(saved_plans.get(session, self.add_user(), saved["id"]))  # someone else's
+            self.assertEqual([], saved_plans.list_for(session, self.user_id, "software_engineer"))
+        self.assertEqual(["plan.item_saved", "plan.saved"], self.actions())
+
+    def test_a_failed_save_keeps_neither_the_snapshot_nor_the_resources(self) -> None:
+        with self.assertRaises(IntegrityError):
+            self.save_plan(title=" ")  # the snapshot's CHECK fails
+        # The snapshot row is inserted, then a plan_items CHECK fails: the whole transaction rolls back.
+        with self.assertRaises(IntegrityError):
+            self.save_plan(steps=[{"resource_id": "sqlbolt", "skill_ids": ["sql"], "reason": ""},
+                                  {"resource_id": " ", "skill_ids": ["sql"], "reason": ""}])
+        self.assertEqual([], self.items())
+        with self.Session() as session:
+            self.assertEqual([], saved_plans.list_for(session, self.user_id, "data_analyst"))
+        self.assertEqual([], self.actions())
+
+    def test_plans_are_listed_newest_first(self) -> None:
+        first = self.save_plan(title="First")
+        second = self.save_plan(title="Second")
+        with self.Session() as session:
+            listed = saved_plans.list_for(session, self.user_id, "data_analyst")
+        self.assertEqual([second["id"], first["id"]], [saved["id"] for saved in listed])
+
+    def test_archive_keeps_the_first_time_and_restore_clears_it(self) -> None:
+        saved = self.save_plan()
+        with self.Session() as session:
+            archived = saved_plans.set_archived(session, self.user_id, saved["id"], True)
+            again = saved_plans.set_archived(session, self.user_id, saved["id"], True)
+            self.assertIsNotNone(archived["archived_at"])
+            self.assertEqual(archived["archived_at"], again["archived_at"])
+            self.assertIsNone(saved_plans.set_archived(session, self.user_id, saved["id"], False)["archived_at"])
+            self.assertIsNone(saved_plans.set_archived(session, self.add_user(), saved["id"], True))
+        self.assertEqual(["plan.saved", "plan.archived", "plan.unarchived"], self.actions())
+
+    def test_follow_puts_the_order_back_and_keeps_done(self) -> None:
+        first = self.save_plan()
+        self.set("sqlbolt", "done")
+        self.save_plan(title="Other", steps=[{"resource_id": "uw-cs-564", "skill_ids": ["sql"], "reason": ""}],
+                       alongside=[])
+        self.assertEqual({"sqlbolt": None, "uw-cs-564": 1, "club": None}, self.positions())
+        with self.Session() as session:
+            saved_plans.follow(session, self.user_id, first["id"], {"sqlbolt", "uw-cs-564", "club"})
+            with self.assertRaises(saved_plans.NothingToFollow):
+                saved_plans.follow(session, self.user_id, first["id"], {"club"})
+        self.assertEqual({"sqlbolt": 1, "uw-cs-564": 2, "club": None}, self.positions())
+        self.assertEqual("done", next(i for i in self.items() if i["resource_id"] == "sqlbolt")["status"])
+
+    def test_delete_keeps_the_saved_resources(self) -> None:
+        saved = self.save_plan()
+        with self.Session() as session:
+            self.assertFalse(saved_plans.remove(session, self.add_user(), saved["id"]))  # someone else's
+            self.assertTrue(saved_plans.remove(session, self.user_id, saved["id"]))
+            self.assertFalse(saved_plans.remove(session, self.user_id, saved["id"]))
+            self.assertEqual([], saved_plans.list_for(session, self.user_id, "data_analyst"))
+        self.assertEqual(3, len(self.items()))
+
+    def test_saved_plan_database_rules(self) -> None:
+        saved = self.save_plan()
+        for statement in ("UPDATE saved_plans SET mode = 'fastest'", "UPDATE saved_plans SET source = 'user'",
+                          "UPDATE saved_plans SET job_family = 'chef'", "UPDATE saved_plans SET skill_ids = '{}'",
+                          "UPDATE saved_plans SET steps = '[]'::jsonb", "UPDATE saved_plans SET steps = '{}'::jsonb",
+                          "UPDATE saved_plans SET alongside = '{}'::jsonb",
+                          "UPDATE saved_plans SET title = repeat('x', 201)",
+                          "UPDATE saved_plans SET summary = repeat('x', 1001)"):
+            with self.subTest(statement), self.engine.connect() as connection:
+                with self.assertRaises(IntegrityError):
+                    connection.execute(text(statement))
+        with self.engine.connect() as connection:
+            self.assertTrue(connection.execute(text(
+                "SELECT relrowsecurity FROM pg_class WHERE relname = 'saved_plans'")).scalar_one())
+        with self.engine.begin() as connection:  # deleting the account deletes its saved plans
+            connection.execute(text("DELETE FROM users WHERE id = :id"), {"id": self.user_id})
+        with self.Session() as session:
+            self.assertIsNone(saved_plans.get(session, self.user_id, saved["id"]))
 
 
 if __name__ == "__main__":

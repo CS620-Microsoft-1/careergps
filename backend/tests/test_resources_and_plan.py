@@ -189,6 +189,10 @@ class FakePlans:
         return dict(item)
 
     def save_suggested(self, session, user_id, family, steps, alongside):
+        self.apply_order(session, user_id, family, steps, alongside)
+        return self.items(session, user_id, family)
+
+    def apply_order(self, session, user_id, family, steps, alongside):
         now = datetime.now(UTC).isoformat()
         for (owner, item_family, _), item in self.rows.items():
             if (owner, item_family) == (user_id, family):
@@ -198,13 +202,12 @@ class FakePlans:
                                                                   "saved_at": now, "done_at": None, "position": None})
         for index, resource_id in enumerate(steps, start=1):
             self.rows[(user_id, family, resource_id)]["position"] = index
-        return self.items(session, user_id, family)
 
     def remove(self, session, user_id, family, resource_id):
         self.rows.pop((user_id, family, resource_id), None)
 
     def install(self, test: unittest.TestCase) -> None:
-        for name in ("items", "set_status", "save_suggested", "remove"):
+        for name in ("items", "set_status", "save_suggested", "apply_order", "remove"):
             patcher = patch.object(plans, name, getattr(self, name))
             patcher.start()
             test.addCleanup(patcher.stop)
