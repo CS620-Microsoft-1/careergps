@@ -13,7 +13,10 @@ import { SkillGapSession, type SkillGapSessionState } from "@/lib/skill-gap-sess
 type SkillGapContextValue = SkillGapSessionState & Pick<SkillGapSession, "analyze" | "changeFamily" | "reload" | "checkAgain">;
 const SkillGapContext = createContext<SkillGapContextValue | null>(null);
 
-/** The project picks take an agent call; start it now so the resources page doesn't wait for it. */
+/**
+ * The project picks take an agent call; start it when a polled run finishes so the resources page doesn't
+ * wait for it. Only from polling (getRun), not restore: opening a page must not send an Agent request.
+ */
 function warmProjectPicks(run: SkillGapRun) {
   if (run.status === "completed" && run.report) getProjectPicks(run.id).catch(() => {});
   return run;
@@ -26,7 +29,7 @@ function createSession() {
       return user && resume ? profileForAnalysis(user, resume, family) : null;
     },
     consumeIntent: consumeSkillGapIntent,
-    getLatest: (family) => getLatestSkillGapRun(family).then(warmProjectPicks),
+    getLatest: getLatestSkillGapRun,
     getRun: (id) => getSkillGapRun(id).then(warmProjectPicks),
     startRun: (job_family, force) => startSkillGapRun({ job_family, force }),
     isNotFound: (error) => error instanceof ApiError && error.status === 404,
