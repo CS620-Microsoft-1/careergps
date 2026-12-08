@@ -367,6 +367,56 @@ export type ActionPlanStreamEvent =
   | { type: "result"; suggestions: ActionPlanSuggestions }
   | { type: "error"; status: number; detail: string };
 
+/**
+ * /plan/saved (backend: app/schemas/saved_plans.py): a suggested plan saved as a named snapshot, several
+ * per role. Status and progress are computed by the backend from the done state of the saved resources
+ * (shared by every plan), counting only resources still in the catalog.
+ */
+export type SavedPlanStatus = "not_started" | "in_progress" | "completed";
+export type SavedPlanItemInput = { resource_id: string; skill_ids: string[]; reason: string };
+/** POST /plan/saved body. Each item's skill_ids must be among the plan's skill_ids. */
+export type SavedPlanCreate = {
+  job_family: JobFamily;
+  title: string;
+  summary: string;
+  mode: ActionPlanMode;
+  /** The gaps the plan was built for, highest priority first (1..8). */
+  skill_ids: string[];
+  source: "agent" | "rules";
+  skill_gap_run_id: string;
+  steps: SavedPlanItemInput[];
+  alongside: SavedPlanItemInput[];
+};
+/** One card in the Saved plans list. */
+export type SavedPlanSummary = {
+  id: string;
+  job_family: JobFamily;
+  title: string;
+  summary: string;
+  mode: ActionPlanMode;
+  skill_ids: string[];
+  source: "agent" | "rules";
+  saved_at: string;
+  /** Set when archived; the page groups those under "Archived". */
+  archived_at: string | null;
+  done: number;
+  total: number;
+  percent: number;
+  status: SavedPlanStatus;
+};
+export type SavedPlanItem = SavedPlanItemInput & {
+  /** null when the resource left the catalog; it is then not counted in the progress. */
+  resource: Resource | null;
+  done: boolean;
+};
+export type SavedPlanDetail = SavedPlanSummary & {
+  skill_gap_run_id: string;
+  steps: SavedPlanItem[];
+  alongside: SavedPlanItem[];
+};
+export type SavedPlanCreated = { saved_plan: SavedPlanSummary; plan: Plan };
+export type SavedPlanList = { job_family: JobFamily; saved_plans: SavedPlanSummary[] };
+
 /** The stages POST /resumes/analyze/stream reports. "ocr" appears only when a PDF page is an image. */
 export type ResumeAnalysisStep = "upload" | "extract" | "ocr" | "classify";
 
