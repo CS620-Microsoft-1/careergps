@@ -41,7 +41,7 @@ export function TakenButton({ resource, onMarked }: { resource: Resource; onMark
 export function TakenUndo({ resource, onClose }: { resource: Resource; onClose: () => void }) {
   const { pending, unmark } = useTakenCourses();
   return (
-    <div role="status" className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-success-soft px-4 py-2.5 text-sm">
+    <div role="status" className="entrance-rise [--enter-ms:200ms] mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-success-soft px-4 py-2.5 text-sm">
       <Check aria-hidden className="size-4" />
       <p className="min-w-0 flex-1">Marked <b>{courseCode(resource)}</b> as taken. We’ll hide it from your lists.</p>
       <Button type="button" size="sm" variant="raised" disabled={pending.has(resource.id)}

@@ -40,9 +40,9 @@ export function GapPicker({ gapOrder, picked, onChange, onBuild, onDismiss }: {
             return (
               <li key={skill} className="max-w-full">
                 <button type="button" aria-pressed={isPicked} disabled={!isPicked && full} onClick={() => toggle(skill)}
-                  className={cn("flex min-h-9 max-w-full items-center gap-2 rounded-full py-1 pr-3.5 pl-1 text-left text-sm",
+                  className={cn("flex min-h-9 max-w-full items-center gap-2 rounded-full py-1 pr-3.5 pl-1 text-left text-sm pressable",
                     "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50",
-                    isPicked ? "bg-card shadow-card" : "border border-dashed border-line-strong text-muted-foreground hover:text-foreground")}>
+                    isPicked ? "bg-card shadow-card hover:bg-card-hover" : "border border-dashed border-line-strong text-muted-foreground enabled:hover:border-foreground enabled:hover:text-foreground")}>
                   <span aria-hidden className={cn("grid size-7 shrink-0 place-items-center rounded-full font-mono text-xs",
                     isPicked ? "bg-foreground text-background" : "border border-dashed border-line-strong")}>
                     {index + 1}

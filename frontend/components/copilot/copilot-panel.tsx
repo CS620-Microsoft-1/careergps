@@ -83,7 +83,7 @@ export function CopilotPanel() {
       <p className="mt-1 text-xs/5 text-muted-foreground">{state.unavailableReason ?? (context
         ? "Ask about CareerGPS, job hunting or learning. Copilot can explain your saved Action plan, confirmed résumé or skill gap report."
         : "Ask how to use CareerGPS, prepare for a job or learn a skill. You can start before choosing a target role.")}</p>
-      <button type="button" className="mt-2 flex min-h-9 items-center gap-1 text-xs font-bold underline lg:hidden"
+      <button type="button" className="mt-2 flex min-h-9 items-center gap-1 text-xs font-bold link-inline lg:hidden"
         onClick={() => document.getElementById(`${panelId}-page`)?.focus()}><ArrowLeft aria-hidden className="size-3" />Back to page</button>
     </div>
     {(state.storageWarning || sessionOnly) && <p role="status" className="shrink-0 border-b bg-warning-soft px-5 py-2 text-xs">
@@ -108,7 +108,7 @@ export function CopilotPanel() {
       {!state.messages.length && <div className="pb-5 pt-3">
         <h3 className="text-section">Try a question</h3>
         <div className="mt-4 grid gap-2">{questions.map(question => <button key={question} type="button" disabled={!canSend} onClick={() => submit(question)}
-          className="flex min-h-11 items-center justify-between gap-3 rounded-xl border bg-background px-3 py-3 text-left text-sm enabled:hover:border-foreground disabled:opacity-50">
+          className="flex min-h-11 items-center justify-between gap-3 rounded-xl border bg-background px-3 py-3 text-left text-sm pressable enabled:hover:border-line-strong enabled:hover:bg-card disabled:opacity-50">
           {question}<ArrowUp aria-hidden className="size-4 shrink-0 rotate-45" />
         </button>)}</div>
       </div>}
@@ -171,7 +171,7 @@ function Message({ message }: { message: CopilotMessage }) {
     <div className={cn("rounded-2xl p-3.5", user ? "rounded-tr-sm bg-deep text-deep-foreground" : "rounded-tl-sm border bg-background")}>
       <p className="text-sm/6 whitespace-pre-wrap [overflow-wrap:anywhere]">{user || (resume && !chat) ? message.text : renderCopilotText(message.text)}</p>
       {!!message.sources?.length && <details className="mt-3 border-t pt-3">
-        <summary className="cursor-pointer text-xs font-bold">{chat ? "Evidence" : sample ? "Sample evidence" : "Report evidence"} ({message.sources.length})</summary>
+        <summary className="cursor-pointer text-xs font-bold underline-offset-4 hover:underline">{chat ? "Evidence" : sample ? "Sample evidence" : "Report evidence"} ({message.sources.length})</summary>
         <ul className="mt-3 grid gap-3">{message.sources.map(source => <li key={source.id} className="text-xs/5 [overflow-wrap:anywhere]">
           <p className="flex items-center gap-1 font-bold"><FileText aria-hidden className="size-3 shrink-0" />{source.label}</p>
           <p className="mt-1 text-muted-foreground">{source.excerpt}</p>

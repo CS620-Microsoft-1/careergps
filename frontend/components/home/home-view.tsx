@@ -10,6 +10,7 @@ import {
   GapMeta,
   MatchRing,
   ROLE_NAMES,
+  RevealPercent,
   SourceNote,
   skillLabel,
 } from "@/components/career/route-parts";
@@ -58,8 +59,10 @@ function HomeReady({ entering }: { entering: boolean }) {
         <section aria-labelledby="where" className="flex flex-col gap-6 rounded-3xl border border-border bg-card p-6 shadow-card sm:p-8 lg:col-span-7">
           <div className="grid gap-2">
             <p className="eyebrow">Your goal · {role}{location ? ` · ${location}` : ""}</p>
-            <h1 id="where" className="text-page-title">
-              {match === null ? "Your route is ready" : `You’re ${percent(match)} of the way there`}
+            {/* The label keeps the final number for screen readers while the visible one counts up. */}
+            <h1 id="where" className="text-page-title"
+              aria-label={match === null ? undefined : `You’re ${percent(match)} of the way there`}>
+              {match === null ? "Your route is ready" : <>You’re <RevealPercent value={match} /> of the way there</>}
             </h1>
             <p className="text-base/7 text-muted-foreground">
               Matched with {snapshot!.filename}{sample ? ` against ${sample.toLocaleString()} ${role.toLowerCase()} postings` : ""}.
@@ -78,16 +81,16 @@ function HomeReady({ entering }: { entering: boolean }) {
       <section aria-labelledby="gaps" className="grid gap-6 rounded-2xl border border-border bg-card p-6 shadow-card sm:p-8">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <h2 id="gaps" className="text-title">Skills to build</h2>
-          <Link href="/gaps" className="text-sm font-bold hover:underline">See all gaps</Link>
+          <Link href="/gaps" className="text-sm font-bold underline-offset-4 hover:underline">See all gaps</Link>
         </div>
         {gaps.length ? <ul className="grid gap-8 [grid-template-columns:repeat(auto-fit,minmax(260px,1fr))]">
           {gaps.slice(0, 3).map((gap) => <li key={gap.skill_id}>
             <Link href={`/resources?gap=${gap.skill_id}`} aria-label={`Ways to close the ${skillLabel(gap.skill_id)} gap`}
-              className="group -m-3 grid gap-2 rounded-lg p-3 pressable hover:bg-background motion-safe:active:scale-[0.98]">
+              className="group -m-3 grid gap-2 rounded-lg p-3 pressable hover:bg-sunken motion-safe:active:scale-[0.98]">
               <span className="font-bold">{skillLabel(gap.skill_id)}</span>
               <GapBar skill={gap} />
               <GapMeta skill={gap} />
-              <span className="inline-flex items-center gap-1 justify-self-start font-bold group-hover:underline">
+              <span className="inline-flex items-center gap-1 justify-self-start font-bold underline-offset-4 group-hover:underline">
                 See ways to close it<ChevronRight aria-hidden className="size-4" />
               </span>
             </Link>
@@ -101,17 +104,27 @@ function HomeReady({ entering }: { entering: boolean }) {
 
 function RouteTrack({ value, start, goal }: { value: number; start: string; goal: string }) {
   const at = Math.min(96, Math.max(4, value * 100));
+  const rest = { transform: `translateX(${at - 100}%)` };
   return (
     <div>
+      {/*
+        The pin and the solid line ride a full-width layer slid to the value, so they travel from the
+        start dot by transform (route-travel, in step with the headline's count-up). The dashed line
+        stays put underneath. The resting place is inline so it holds even without the animation's CSS.
+      */}
       <div aria-hidden className="relative h-11">
-        <span className="absolute top-1/2 left-0 size-3.5 -translate-y-1/2 rounded-full bg-foreground" />
-        <span className="absolute top-1/2 left-1 h-1.5 -translate-y-1/2 rounded-full bg-foreground" style={{ width: `${at}%` }} />
-        <span className="absolute top-1/2 right-5 border-t-2 border-dashed border-line-strong" style={{ left: `${at}%` }} />
-        <span className="absolute top-1/2 grid size-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-foreground bg-accent" style={{ left: `${at}%` }}>
-          <MapPin className="size-4.5" />
+        <span className="absolute top-1/2 left-1 right-5 -translate-y-1/2 border-t-2 border-dashed border-line-strong" />
+        <span className="absolute top-1/2 left-0 right-0 h-1.5 -translate-y-1/2 overflow-hidden">
+          <span className="route-travel block h-full rounded-full bg-foreground" style={rest} />
         </span>
-        <span className="absolute top-1/2 right-0 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-card">
+        <span className="absolute top-1/2 left-0 z-10 size-3.5 -translate-y-1/2 rounded-full bg-foreground" />
+        <span className="absolute top-1/2 right-0 z-30 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-line-strong bg-card">
           <Flag className="size-4.5" />
+        </span>
+        <span className="route-travel pointer-events-none absolute inset-0 z-20" style={rest}>
+          <span className="absolute top-1/2 left-full grid size-10 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 border-foreground bg-accent">
+            <MapPin className="size-4.5" />
+          </span>
         </span>
       </div>
       <div className="mt-3 flex justify-between gap-4 text-sm">
@@ -141,7 +154,7 @@ function NextTurn({ next, completed, topGap }: { next: PlanStep | null; complete
                 ? <a href={next.resource.url} target="_blank" rel="noreferrer">Start this step<ArrowRight data-icon="inline-end" /></a>
                 : <Link href="/plan">Start this step<ArrowRight data-icon="inline-end" /></Link>}
             </Button>
-            <Link href="/plan" className="font-bold hover:underline">See action plan</Link>
+            <Link href="/plan" className="font-bold underline-offset-4 hover:underline">See action plan</Link>
           </div>
         </div> : completed > 0 ? <div className={body}>
           <h2 id="next" className="text-[2rem]/11 font-bold tracking-[-0.01em]">Every saved step is done</h2>
@@ -179,8 +192,8 @@ function OtherDestinations() {
           const value = run?.status === "completed" ? run.match?.score ?? null : null;
           return (
             <button key={key} type="button" disabled={locked} onClick={() => void switchTo(key)}
-              className="flex min-w-0 flex-[1_1_220px] items-center gap-3 rounded-lg bg-sunken px-4 py-3 text-left pressable hover:bg-secondary enabled:motion-safe:active:scale-[0.98] disabled:opacity-60">
-              <MatchRing value={value} size={56} stroke={6} label={null} />
+              className="group flex min-w-0 flex-[1_1_220px] items-center gap-3 rounded-lg border border-transparent bg-sunken px-4 py-3 text-left pressable enabled:hover:border-line-strong enabled:motion-safe:active:scale-[0.98] disabled:opacity-60">
+              <MatchRing value={value} size={56} stroke={6} label={null} reveal />
               <span className="flex min-w-0 flex-col">
                 <b>{ROLE_NAMES[key]}</b>
                 <span className="truncate text-sm text-muted-foreground">
@@ -188,12 +201,14 @@ function OtherDestinations() {
                     : run && run.status !== "failed" ? "Analyzing…" : "Not analyzed yet"}
                 </span>
               </span>
+              {/* Says "this opens something" at rest; nudges on hover. */}
+              <ChevronRight aria-hidden className="ml-auto size-5 shrink-0 text-muted-foreground transition-[translate,color] duration-150 ease-out group-enabled:group-hover:translate-x-0.5 group-enabled:group-hover:text-foreground" />
             </button>
           );
         })}
         {/* With every role added there's nothing new to add, so it opens Destinations to compare them. */}
         <Link href={families.length < FAMILIES.length ? ADD_DESTINATION_HREF : "/destinations"}
-          className="flex min-w-0 flex-[1_1_220px] items-center gap-3 rounded-lg border border-dashed border-line-strong px-4 py-3 pressable hover:bg-background motion-safe:active:scale-[0.98]">
+          className="flex min-w-0 flex-[1_1_220px] items-center gap-3 rounded-lg border border-dashed border-line-strong px-4 py-3 pressable hover:border-foreground hover:bg-card-hover motion-safe:active:scale-[0.98]">
           <span aria-hidden className="grid size-14 shrink-0 place-items-center rounded-full bg-sunken"><Plus className="size-5" /></span>
           <span className="flex min-w-0 flex-col">
             <b>Explore more destinations</b>

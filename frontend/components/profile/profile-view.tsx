@@ -117,7 +117,7 @@ function ResumeLibrary({ library }: { library: Library }) {
           })}
         </ul>}
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
-      <Link href="/onboarding" className="mt-4 flex h-14 items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong font-bold hover:bg-background">
+      <Link href="/onboarding" className="mt-4 flex h-14 items-center justify-center gap-2 rounded-xl border border-dashed border-line-strong font-bold pressable hover:border-foreground hover:bg-card-hover">
         <Upload aria-hidden className="size-4.5" />Upload a résumé version
       </Link>
     </section>
@@ -140,7 +140,7 @@ function Skills({ classification }: { classification?: ResumeClassification }) {
         {strengths.length ? <ul className="flex flex-wrap gap-2">
           {shown.map((skill) => <li key={skill.skill_id} className="inline-flex items-center gap-1.5 rounded-full bg-success-soft px-3 py-1 text-sm font-semibold">
             <Check aria-hidden className="size-3.5" />{skillLabel(skill.skill_id)}</li>)}
-          {strengths.length > 6 && <li><button type="button" onClick={() => setAll(!all)} className="rounded-full bg-sunken px-3 py-1 text-sm font-semibold">
+          {strengths.length > 6 && <li><button type="button" onClick={() => setAll(!all)} className="rounded-full bg-sunken px-3 py-1 text-sm font-semibold pressable hover:bg-sunken-hover">
             {all ? "Show fewer" : `+${strengths.length - 6} more`}</button></li>}
         </ul> : <p className="text-sm text-muted-foreground">None yet for this destination.</p>}
         <p className="eyebrow mt-5 mb-2">Building now</p>
@@ -155,7 +155,7 @@ function Skills({ classification }: { classification?: ResumeClassification }) {
           {listed.map((skill, index) => <li key={`${skill}-${index}`} className="rounded-full border border-border px-3 py-1 text-sm">{skill}</li>)}
         </ul>
       </>}
-      <Link href="/onboarding" className="mt-5 inline-block font-bold underline">Edit skills in a new résumé version</Link>
+      <Link href="/onboarding" className="mt-5 inline-block font-bold link-inline">Edit skills in a new résumé version</Link>
     </section>
   );
 }
@@ -181,7 +181,7 @@ function Experience({ classification: c }: { classification: ResumeClassificatio
           </li>
         ))}
       </ul> : <p className="mt-2 text-sm text-muted-foreground">No experience on this résumé yet.</p>}
-      <Link href="/onboarding" className="mt-5 inline-flex items-center gap-1.5 font-bold hover:underline"><Plus aria-hidden className="size-4.5" />Add experience</Link>
+      <Link href="/onboarding" className="mt-5 inline-flex items-center gap-1.5 font-bold underline-offset-4 hover:underline"><Plus aria-hidden className="size-4.5" />Add experience</Link>
     </section>
   );
 }
@@ -226,7 +226,7 @@ function SchoolCard({ email }: { email: string | null }) {
         </div>
       </form> : <div className="mt-3 flex justify-end">
         <button type="button" onClick={() => { setValue(user?.university ?? ""); setEditing(true); }}
-          className="font-bold hover:underline">Change school</button>
+          className="font-bold underline-offset-4 hover:underline">Change school</button>
       </div>}
     </section>
   );
@@ -256,7 +256,7 @@ function GoalCard() {
         <div role="radiogroup" aria-label="Job type" className="flex rounded-full bg-sunken p-1">
           {EXPERIENCE_LEVELS.map((level) => <button key={level} type="button" role="radio" aria-checked={draft.level === level}
             onClick={() => setDraft({ ...draft, level })}
-            className={`h-9 flex-1 rounded-full text-sm font-bold ${draft.level === level ? "bg-card shadow-card" : "text-muted-foreground"}`}>{level}</button>)}
+            className={`h-9 flex-1 rounded-full text-sm font-bold ${draft.level === level ? "bg-card shadow-card" : "text-muted-foreground transition-colors hover:text-foreground"}`}>{level}</button>)}
         </div>
         <label htmlFor="goal-location" className="text-sm font-bold">Location</label>
         <Input id="goal-location" value={draft.location} maxLength={100} onChange={(event) => setDraft({ ...draft, location: event.target.value })} />
@@ -273,7 +273,7 @@ function GoalCard() {
         </dl>
         <div className="mt-3 flex justify-end">
           <button type="button" onClick={() => { setDraft({ location: user.preferred_location, level: user.experience_level }); setEditing(true); }}
-            className="font-bold hover:underline">Edit</button>
+            className="font-bold underline-offset-4 hover:underline">Edit</button>
         </div>
       </>}
     </section>

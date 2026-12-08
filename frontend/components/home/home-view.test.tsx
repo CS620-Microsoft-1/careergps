@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,9 @@ import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider"
 import { planItem, report, resources, resume, run, user } from "@/test/fixtures";
 import type { PlanItem } from "@/types/api";
 
+vi.mock("@number-flow/react", () => ({
+  default: ({ value, suffix }: { value: number; suffix?: string }) => <>{value}{suffix}</>,
+}));
 vi.mock("@/components/plan/plan-provider", () => ({ usePlan: vi.fn() }));
 vi.mock("@/components/skill-gaps/skill-gap-provider", () => ({ useSkillGapAnalysis: vi.fn() }));
 vi.mock("@/components/layout/account-provider", () => ({ useAccount: () => ({ user }) }));
@@ -64,9 +67,11 @@ describe("HomeView", () => {
     mockDestinations();
   });
 
-  it("shows the match, the goal and what it was matched against", () => {
+  it("shows the match, the goal and what it was matched against", async () => {
     render(<HomeView />);
-    expect(screen.getByRole("heading", { level: 1, name: "You’re 42% of the way there" })).toBeInTheDocument();
+    const heading = screen.getByRole("heading", { level: 1, name: "You’re 42% of the way there" });
+    // The visible number counts up to the same value.
+    await waitFor(() => expect(heading).toHaveTextContent("You’re 42% of the way there"));
     expect(screen.getByText("Your goal · Data analyst · Madison, WI")).toBeInTheDocument();
     expect(screen.getByText("Matched with sam-resume.pdf against 200 data analyst postings.")).toBeInTheDocument();
   });
@@ -149,7 +154,8 @@ describe("HomeView", () => {
     });
     render(<HomeView />);
     const swe = screen.getByRole("button", { name: /Software engineer/ });
-    expect(swe).toHaveTextContent("70%");
+    // The ring counts up from 0% on arrival.
+    await waitFor(() => expect(swe).toHaveTextContent("70%"));
     expect(swe).toHaveTextContent("sam-swe.pdf");
     // Already loaded when the page appeared, so nothing fades.
     expect(swe.parentElement).not.toHaveClass("entrance-fade");

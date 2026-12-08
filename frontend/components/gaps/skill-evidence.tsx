@@ -34,7 +34,7 @@ export function SkillEvidence({ skill, report }: { skill: CoreSkillResult; repor
             {validation?.reference && <Quote label="Compared with" quote={validation.reference.quote} />}
           </>}
         {source?.text && <details className="rounded-lg border border-border p-3">
-          <summary className="cursor-pointer text-sm font-bold">Full résumé line</summary>
+          <summary className="cursor-pointer text-sm font-bold underline-offset-4 hover:underline">Full résumé line</summary>
           <blockquote className="mt-2 text-sm/6 whitespace-pre-wrap text-muted-foreground">{source.text}</blockquote>
         </details>}
       </div>

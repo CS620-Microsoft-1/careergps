@@ -44,6 +44,8 @@
   --color-line-soft: var(--line-soft); /* row dividers, bar tracks */
   --color-line-strong: var(--line-strong); /* input and outline-button borders */
   --color-sunken: var(--sunken); /* tiles and rows inside cards */
+  --color-card-hover: var(--card-hover); /* hover on clickable cards */
+  --color-sunken-hover: var(--sunken-hover); /* hover on clickable tiles */
   --color-brand-dark: var(--brand-dark); /* primary hover */
   --color-deep: var(--deep); /* goal node, decorative panels */
   --color-deep-foreground: var(--deep-foreground);
@@ -115,6 +117,9 @@
   --line-soft: #efe9e2;
   --line-strong: #857e77;
   --sunken: #efe9e2;
+  /* Mixed toward the text color, like the button hovers: card and background are too close to tell apart. */
+  --card-hover: color-mix(in oklch, var(--card), var(--foreground) 5%);
+  --sunken-hover: color-mix(in oklch, var(--sunken), var(--foreground) 6%);
   --brand-dark: #2e2b28;
   --deep: #111111;
   --deep-foreground: #f7f3ef;
@@ -146,6 +151,21 @@
 /* The gap part of a You-vs-market bar: red stripes on pink. */
 @utility bg-hatch {
   background-image: repeating-linear-gradient(-45deg, var(--danger) 0 2px, var(--danger-soft) 2px 6px);
+}
+
+/* A link inside text: always underlined, the underline darkens on hover. */
+@utility link-inline {
+  text-decoration-line: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: var(--line-strong);
+  transition:
+    color 150ms ease,
+    text-decoration-color 150ms ease;
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      text-decoration-color: currentColor;
+    }
+  }
 }
 
 /* Hover colors plus the press scale. Pair with active:scale-[…]; Tailwind v4 writes the scale property. */
@@ -186,6 +206,11 @@
     transform: translateX(var(--step-from));
   }
 }
+@keyframes route-travel {
+  from {
+    transform: translateX(-100%);
+  }
+}
 @keyframes ring-draw {
   from {
     stroke-dasharray: 0 var(--ring-length);
@@ -220,6 +245,10 @@
   }
   .ring-reveal {
     animation: ring-draw 600ms var(--ease-out) backwards;
+  }
+  /* Travels from the start to its inline resting transform, as long as a ring's draw. */
+  .route-travel {
+    animation: route-travel 600ms var(--ease-out) backwards;
   }
   /* A panel that keeps its contents mounted. The clip margin leaves room for focus rings. */
   .collapse-panel {

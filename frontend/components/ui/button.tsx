@@ -15,7 +15,7 @@ const buttonVariants = cva(
         secondary:
           "bg-secondary text-secondary-foreground hover:bg-[color-mix(in_oklch,var(--secondary),var(--foreground)_6%)] aria-expanded:bg-secondary",
         // White pill on a sunken tile ("Save to plan").
-        raised: "bg-card text-foreground shadow-card hover:bg-background",
+        raised: "bg-card text-foreground shadow-card hover:bg-card-hover",
         ghost: "hover:bg-secondary aria-expanded:bg-secondary",
         destructive:
           "bg-destructive/10 text-destructive hover:bg-destructive/20 focus-visible:ring-destructive/20",

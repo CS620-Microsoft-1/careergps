@@ -7,6 +7,10 @@ import { usePlan } from "@/components/plan/plan-provider";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { resources, resume, run, user } from "@/test/fixtures";
 
+// The ring's count-up; the real web component doesn't run in jsdom.
+vi.mock("@number-flow/react", () => ({
+  default: ({ value, suffix }: { value: number; suffix?: string }) => <>{value}{suffix}</>,
+}));
 vi.mock("@/components/copilot/copilot-provider", () => ({ useCopilot: () => ({ state: { open: false } }) }));
 vi.mock("@/components/plan/plan-provider", () => ({ usePlan: vi.fn() }));
 vi.mock("@/components/skill-gaps/skill-gap-provider", () => ({ useSkillGapAnalysis: vi.fn() }));
