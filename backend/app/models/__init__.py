@@ -24,6 +24,7 @@ from app.models.resume import (
     ResumeSkill,
 )
 from app.models.run_cache import RunCacheRecord
+from app.models.saved_plan import SavedPlanRecord
 from app.models.skill_gap import SkillGapResult, SkillGapRunBranch, SkillGapRunRecord
 from app.models.student_course import StudentCourse
 from app.models.user import User
@@ -53,6 +54,7 @@ __all__ = [
     "ResumeProject",
     "ResumeSkill",
     "RunCacheRecord",
+    "SavedPlanRecord",
     "SchoolCourse",
     "SkillGapResult",
     "SkillGapRunBranch",

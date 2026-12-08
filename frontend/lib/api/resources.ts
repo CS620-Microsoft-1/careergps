@@ -24,8 +24,8 @@ export function setPlanItem(family: JobFamily, resourceId: string, status: PlanS
 }
 
 /**
- * Add a whole suggested action plan in one request: steps get positions 1..N in order, alongside items
- * none, and every other saved item loses its position. Returns the whole plan.
+ * "Add all to my plan": add a whole suggested action plan in one request. Steps get positions 1..N in order,
+ * alongside items none, and every other saved item loses its position. Returns the whole plan.
  */
 export function saveSuggestedPlan(family: JobFamily, steps: string[], alongside: string[]) {
   return apiPut<Plan>("/plan/suggested", { json: { job_family: family, steps, alongside } });

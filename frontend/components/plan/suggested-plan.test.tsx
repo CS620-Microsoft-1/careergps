@@ -12,16 +12,20 @@ import type { ActionPlanSuggestions, PlanItem } from "@/types/api";
 vi.mock("@/components/plan/plan-provider", () => ({ usePlan: vi.fn() }));
 vi.mock("@/lib/api/action-plans", () => ({ streamActionPlanSuggestions: vi.fn() }));
 
+const savePlan = vi.fn();
 const addSuggested = vi.fn();
 const toggleSaved = vi.fn();
 const GAP_ORDER = ["sql", "dashboarding", "statistics"];
 const ALL_ENTRIES = { steps: ["sql-course", "sql-project", "dashboard-course"], alongside: ["data-club"] };
+const ALL_IDS = [...ALL_ENTRIES.steps, ...ALL_ENTRIES.alongside];
 
 function mockPlan(items: PlanItem[] = [], pending: string[] = []) {
   vi.mocked(usePlan).mockReturnValue({
     family: "data_analyst", status: "ready", resources, items,
     saved: new Map(items.map((item) => [item.resource_id, item])), pending: new Set(pending),
-    justCompleted: null, justSaved: null, setStatus: vi.fn(), remove: vi.fn(), toggleSaved, addSuggested,
+    justCompleted: null, justSaved: null, setStatus: vi.fn(), remove: vi.fn(), toggleSaved, addSuggested, savePlan,
+    savedPlans: { family: "data_analyst", status: "ready", plans: [] }, refreshSavedPlans: vi.fn(), savedPlanPending: new Set(),
+      archiveSavedPlan: vi.fn(), followSavedPlan: vi.fn(), deleteSavedPlan: vi.fn(),
   });
 }
 
@@ -48,6 +52,7 @@ const skillChips = () => within(screen.getByRole("list", { name: "Skills this pl
 describe("SuggestedPlan", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    savePlan.mockResolvedValue(true);
     addSuggested.mockResolvedValue(true);
     mockPlan();
   });
@@ -200,7 +205,7 @@ describe("SuggestedPlan", () => {
       await renderReady();
       await userEvent.click(within(card("Analyze a public dataset with SQL")).getByRole("button", { name: /Add to plan/ }));
       expect(toggleSaved).toHaveBeenCalledWith("sql-project");
-      expect(addSuggested).not.toHaveBeenCalled();
+      expect(savePlan).not.toHaveBeenCalled();
     });
 
     it("shows a saved card as in your plan, and pressing it again removes it", async () => {
@@ -218,10 +223,40 @@ describe("SuggestedPlan", () => {
       expect(within(card("SQL for Data Analysis")).getByRole("button", { name: /Add to plan/ })).toBeDisabled();
     });
 
-    it("adds the whole plan in one call, steps in order, then closes", async () => {
+    it("saves the plan with its title, order and reasons, adds nothing, and stays open as Saved", async () => {
+      const onClose = await renderReady();
+      await userEvent.click(screen.getByRole("button", { name: "Save plan" }));
+      expect(savePlan).toHaveBeenCalledOnce();
+      const body = savePlan.mock.calls[0][0];
+      expect(body).toMatchObject({
+        job_family: "data_analyst", title: "SQL first, then dashboards", mode: "full", source: "agent",
+        skill_gap_run_id: actionPlanSuggestions.skill_gap_run_id, skill_ids: ["sql", "dashboarding"],
+        alongside: [{ resource_id: "data-club", skill_ids: ["dashboarding"],
+          reason: "Show your dashboards to peers and take their critique." }],
+      });
+      expect([...body.steps, ...body.alongside].map((item: { resource_id: string }) => item.resource_id)).toEqual(ALL_IDS);
+      expect(body.steps[0].reason).toBe("Learn joins and aggregates before you query real data.");
+      expect(body.steps[0]).not.toHaveProperty("resource");
+      expect(addSuggested).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(await screen.findByRole("button", { name: "Saved" })).toBeDisabled();
+      // The steps can still be added after saving.
+      expect(screen.getByRole("button", { name: "Add all to my plan" })).toBeEnabled();
+    });
+
+    it("keeps Save plan available when saving fails", async () => {
+      savePlan.mockResolvedValue(false);
+      const onClose = await renderReady();
+      await userEvent.click(screen.getByRole("button", { name: "Save plan" }));
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Save plan" })).toBeEnabled();
+    });
+
+    it("adds all the steps in one call, in order, without saving the plan, then closes", async () => {
       const onClose = await renderReady();
       await userEvent.click(screen.getByRole("button", { name: "Add all to my plan" }));
       expect(addSuggested).toHaveBeenCalledWith(ALL_ENTRIES);
+      expect(savePlan).not.toHaveBeenCalled();
       expect(onClose).toHaveBeenCalledOnce();
     });
 
@@ -232,10 +267,21 @@ describe("SuggestedPlan", () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
-    it("says all in your plan once every card is saved", async () => {
-      mockPlan([...ALL_ENTRIES.steps, ...ALL_ENTRIES.alongside].map((id) => planItem(id)));
+    it("says all in your plan once every card is saved, and can still save the plan", async () => {
+      // The saved plan keeps its own title, order and reasons, so it is still worth saving.
+      mockPlan(ALL_IDS.map((id) => planItem(id)));
       await renderReady();
       expect(screen.getByRole("button", { name: "All in your plan" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Save plan" })).toBeEnabled();
+    });
+
+    it("disables both actions while one is running", async () => {
+      savePlan.mockReturnValue(new Promise(() => {}));
+      await renderReady();
+      await userEvent.click(screen.getByRole("button", { name: "Save plan" }));
+      expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Add all to my plan" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Dismiss" })).toBeDisabled();
     });
   });
 
@@ -261,6 +307,7 @@ describe("SuggestedPlan", () => {
     const onClose = await renderReady();
     await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(onClose).toHaveBeenCalledOnce();
+    expect(savePlan).not.toHaveBeenCalled();
     expect(addSuggested).not.toHaveBeenCalled();
   });
 
@@ -273,6 +320,7 @@ describe("SuggestedPlan", () => {
 describe("SuggestedPlan, choosing the gaps", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    savePlan.mockResolvedValue(true);
     addSuggested.mockResolvedValue(true);
     mockPlan();
   });

@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes import (
-    action_plans, certifications, copilot, health, job_postings, me, resources, resumes, skill_gaps, student_courses,
+    action_plans, certifications, copilot, health, job_postings, me, resources, resumes, saved_plans, skill_gaps,
+    student_courses,
 )
 from app.core.body_limit import BodyLimitMiddleware
 from app.core.config import get_settings
@@ -55,6 +56,7 @@ app.include_router(resumes.router)
 app.include_router(job_postings.router)
 app.include_router(skill_gaps.router)
 app.include_router(resources.router)
+app.include_router(saved_plans.router)
 app.include_router(certifications.router)
 
 app.include_router(copilot.router)

@@ -223,6 +223,21 @@ class BackendConfigurationTests(unittest.TestCase):
             with self.subTest(table=table):
                 self.assertIn(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY", migration_text())
 
+    def test_saved_plans_are_registered_and_belong_to_their_user(self) -> None:
+        table = Base.metadata.tables["saved_plans"]
+        self.assertTrue({"id", "user_id", "job_family", "title", "summary", "mode", "skill_ids", "source",
+                         "skill_gap_run_id", "steps", "alongside", "saved_at", "archived_at"} <= set(table.columns.keys()))
+        (user_fk,) = table.columns["user_id"].foreign_keys
+        self.assertEqual("users.id", user_fk.target_fullname)
+        self.assertEqual("CASCADE", user_fk.ondelete)
+        # Provenance only: a saved plan outlives the run (and résumé) it came from.
+        self.assertFalse(table.columns["skill_gap_run_id"].foreign_keys)
+        # Computed from plan_items, never stored.
+        self.assertFalse({"status", "progress", "percent"} & set(table.columns.keys()))
+
+    def test_saved_plans_migration_enables_rls(self) -> None:
+        self.assertIn("ALTER TABLE saved_plans ENABLE ROW LEVEL SECURITY", migration_text())
+
 
 if __name__ == "__main__":
     unittest.main()
