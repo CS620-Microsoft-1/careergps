@@ -1,174 +1,201 @@
 # CareerGPS
 
-[![Backend baseline checks](https://github.com/CS620-Microsoft-1/careergps/actions/workflows/backend-baseline-tests.yml/badge.svg?branch=dev)](https://github.com/CS620-Microsoft-1/careergps/actions/workflows/backend-baseline-tests.yml)
+CareerGPS shows students how close their résumé is to a target role and what to do next. It compares the
+résumé with skill demand from real job postings, ranks the gaps, suggests courses, certifications, projects
+and clubs that close them, and turns the picks into an ordered action plan.
 
-An agentic career-intelligence platform that helps students see how competitive they are for a target role and
-what to do next. CareerGPS reads a student's résumé, compares it with real job-market data, ranks the skill gaps,
-and turns them into an action plan.
+**Try it:** https://careergps-web.braveocean-bda6ef4f.northcentralus.azurecontainerapps.io
 
-## Features
+Sign up with an email address (you'll get a confirmation email), upload a PDF or DOCX résumé, and pick a role.
+The first analysis can take a few minutes.
 
-| Area | Status |
-| --- | --- |
-| Sign-up / login / password reset with Supabase Auth (email confirmation), onboarding, profile | Working |
-| Résumé parsing: PDF/DOCX extraction, OCR fallback for scanned pages, classification by a Microsoft Foundry Agent, editable review, saved to the user's account | Working |
-| Job-market data: daily ingest of public Greenhouse, Ashby and Lever job postings; job-description field extraction by a Foundry Agent | Working |
-| Skill-gap analysis: résumé evidence scored against market demand, with a demand-weighted match score | Working (runs are local JSON on the backend host) |
-| Destinations: compare one résumé against several target roles | Working |
-| Resources: courses, student orgs, certifications and projects matched to each gap; mark UW courses as taken | Working (catalog in the database) |
-| Action plan: saved resources in order, biggest gap first | Working (plans in the `plan_items` table) |
-| Ask CareerGPS Copilot | Planned |
-| `skill_gap_runs` tables | Migrated, not yet used by the API |
+## What a student does
 
-The analysis runs as four agents in order: **Student Profile → Market Intelligence → Gap Analysis → Action**.
+1. **Upload a résumé.** CareerGPS reads it and shows what it found: education, experience, projects, skills.
+   The student corrects anything wrong and confirms.
+2. **Pick a destination:** software engineer, data analyst or AI engineer, internship or full-time.
+3. **See the gaps.** The résumé gets a match percentage for the role. Gaps are ranked by how often employers
+   ask for the skill and how little evidence the résumé shows. Each skill links to the résumé lines it was
+   judged on.
+4. **Find resources.** For each gap: UW–Madison courses, online courses, certifications, projects and student
+   organizations, with the best picks on top. Courses already taken can be marked and hidden.
+5. **Build a plan.** Saved resources become an ordered plan, biggest gap first, or CareerGPS suggests one.
+   The plan can be exported as a PDF.
+6. **Ask Copilot.** A chat panel answers questions about the app, the catalog, job postings, and the student's
+   own report and plan.
 
-## Tech stack
+The app's pages: **Home** (match, top gaps, next step), **Destinations** (compare roles), **Gaps**,
+**Resources**, **Action plan** and **Profile** (résumé versions, account).
 
-| Layer | Technology |
-| --- | --- |
-| Frontend | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Zod, React Hook Form |
-| Backend | Python 3.12+, FastAPI, Pydantic, SQLAlchemy 2, Alembic |
-| Database and auth | PostgreSQL and Supabase Auth (one shared team project) |
-| AI | Microsoft Foundry Agents via `azure-ai-projects` and `azure-identity` |
-| Document processing | PyMuPDF, python-docx, OCRmyPDF + Tesseract, Ghostscript |
-| CI | GitHub Actions (backend unit tests on PRs to `dev`) |
-
-Each choice is explained in the [architecture decision records](docs/decisions/).
-
-## Architecture
+## How it works
 
 ```text
-Next.js frontend ──HTTP/JSON──▶ FastAPI backend ──▶ Supabase PostgreSQL
-  (localhost:3000)               (localhost:8000)  ├─▶ Supabase Auth (verifies login tokens)
-        │                                          ├─▶ Microsoft Foundry Agents (résumé, job description,
-        │                                          │   skill gap)
-        │                                          └─▶ Greenhouse / Ashby / Lever public job-board APIs
-        └──▶ Supabase Auth (sign-up / login)
+                    ┌──────────────────────────── Azure Container Apps ─────────────────────────────┐
+ Browser ──────────▶│  careergps-web (Next.js)  ──HTTP/JSON──▶  careergps-api (FastAPI)             │
+    │               └──────────────────────────────────────────────┬─────────────────────────────────┘
+    │                                                              ├──▶ Supabase PostgreSQL (all app data)
+    └──▶ Supabase Auth (sign-up, login)                            ├──▶ Supabase Auth (verifies login tokens)
+                                                                   └──▶ Microsoft Foundry Agents
+ GitHub Actions, every Monday ──▶ job boards (Greenhouse, Ashby, Lever) ──▶ PostgreSQL
 ```
 
-- The frontend calls the API only through `frontend/lib/api/`, with one file per backend area.
-- Market statistics are computed with SQL over stored postings. LLMs only extract fields or explain results that
-  were already computed ([ADR-003](docs/decisions/ADR-003-Career-Market-Data-Sources.md)).
+**The rule behind the design:** AI Agents read text and judge evidence; every number a student sees is
+computed in code from stored data ([ADR-003](docs/decisions/ADR-003-Career-Market-Data-Sources.md)).
 
-## Project structure
+### 1. Job-market data (weekly)
 
-```text
-careergps/
-├── backend/               FastAPI service
-│   ├── app/               api/routes, core config, db, models, schemas, services
-│   ├── data/              company job-board lists and the resource, certification and project catalogs
-│   ├── migrations/        Alembic migrations
-│   ├── scripts/           job-posting ingest, board probe, job-analysis worker, demand snapshot
-│   └── tests/             unittest suite (no DB or network needed)
-├── frontend/              Next.js app
-│   ├── app/               routes: auth, onboarding (setup), dashboard (home), gaps, resources, plan, destinations, profile
-│   ├── components/        UI primitives, layout, auth, setup, one folder per page
-│   ├── lib/               API client, Supabase client, navigation, validation, skill-gap helpers
-│   └── types/             shared TypeScript types
-├── docs/
-│   ├── contracts/         skill-gap run storage schema and example
-│   ├── decisions/         ADR-001 frontend, ADR-002 backend, ADR-003 market data sources, JPA storage schema
-│   ├── infrastructure/    domain setup
-│   ├── specs/             SPEC-001 sign-up and login
-│   ├── supabase/          email templates (confirm sign-up, reset password)
-│   ├── testing/           Supabase database test plan, skill-gap test guides
-│   └── resume-classifier-agent-prompt.md   Foundry Agent instructions and JSON contract
-└── .github/workflows/     CI
-```
+A scheduled GitHub Actions workflow ([ingest-postings.yml](.github/workflows/ingest-postings.yml)) runs
+every Monday:
 
-## Getting started
+1. **Ingest:** fetches every public job board listed in [companies.yaml](backend/data/companies.yaml) and
+   stores new, changed and closed postings.
+2. **Analyze:** the job-analysis Agent reads up to 50 new or changed postings per role and extracts their
+   qualifications, responsibilities, seniority and conditions.
+3. **Snapshot:** a script counts, per skill, how many postings require or prefer it. It uses the newest 400
+   analyzed early-career postings per role (senior, staff and above are left out) and fixed rules, with no
+   AI involved. The API serves the newest snapshot.
 
-### Prerequisites
+### 2. Résumé reading
 
-- Python 3.12+ and Node.js 20.9+
-- Tesseract OCR (with English data) and Ghostscript, for scanned résumés
-- Azure CLI, signed in with an account that has a Microsoft Foundry RBAC role
-- The shared `DATABASE_URL`, from the database owner (share it privately)
+Text is extracted from the PDF or DOCX (PyMuPDF, python-docx). Scanned pages go through OCR (OCRmyPDF and
+Tesseract). The résumé classifier Agent turns the text into structured fields. Nothing counts until the
+student reviews and confirms it.
 
-### Backend
+### 3. Skill-gap analysis
+
+Each role has a fixed catalog of core skills. Three evidence Agents per role (nine in total, one per skill
+group) rate how strongly the confirmed résumé shows each skill, quoting the lines they used. The backend
+validates every answer, then combines it with market demand:
+
+- **Gap priority:** how often postings ask for the skill, times how much evidence is missing.
+- **Match percentage:** résumé evidence weighted by demand. It summarizes the rubric; it is not a hiring
+  probability.
+
+### 4. Recommendations and the plan
+
+The resource catalog (certifications, UW–Madison courses, online courses, projects, student organizations)
+lives in the database.
+
+- **Certifications and online courses:** picked by rules, so together they cover the most high-priority
+  gaps.
+- **Projects:** picked by an Agent, with a rule-based fallback.
+- **Suggested plan:** built by the action-plan Agent, with a rule-based planner as fallback.
+
+Agent answers are cached per analysis, so revisiting a page doesn't pay for another call.
+
+### Agents at a glance
+
+| Agent | Reads | Produces |
+| --- | --- | --- |
+| Résumé classifier | Résumé text | Structured résumé fields |
+| Job analysis | One job posting | Qualifications, responsibilities, seniority, conditions |
+| Skill-gap evidence (×9) | Confirmed résumé, one skill group | Evidence strength per skill, with quotes |
+| Project picker | Gaps and candidate projects | Up to three projects |
+| Action plan | Gaps and saved or candidate resources | An ordered plan |
+| Copilot | The question, through read-only tools | An answer grounded in app data |
+
+All Agents run in Microsoft Foundry. The backend signs in with Azure credentials (`az login` locally, a
+managed identity in Azure), so no Agent keys are stored in the code or environment files.
+
+## Run it locally
+
+You need the team's `backend/.env` and `frontend/.env` values (shared privately) and an Azure account with
+access to the team's Foundry project. Without Foundry access, the app runs but résumé reading and analysis
+fail.
+
+**Prerequisites:** Python 3.12+, Node.js 20.9+, Azure CLI, and for scanned résumés Tesseract OCR (with
+English data) and Ghostscript.
+
+**1. Backend** (http://localhost:8000, API docs at `/docs`)
 
 ```bash
 cd backend
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env              # fill in DATABASE_URL and FOUNDRY_* values
-az login
-python -m app.db.check_connection # should print "Connected ✅"
-uvicorn app.main:app --reload     # http://localhost:8000 (API docs at /docs)
+cp .env.example .env               # then paste in the team values
+az login                           # an account with access to the Foundry project
+python -m app.db.check_connection  # should print "Connected ✅"
+uvicorn app.main:app --reload
 ```
 
-### Frontend
+**2. Frontend** (http://localhost:3000), in a second terminal
 
 ```bash
 cd frontend
 npm ci
-cp .env.example .env.local        # NEXT_PUBLIC_API_URL, defaults to http://localhost:8000
-npm run dev                       # http://localhost:3000
+cp .env.example .env.local         # NEXT_PUBLIC_API_URL defaults to http://localhost:8000
+npm run dev
 ```
 
-The **backend status badge** in the profile menu and on the Profile page shows whether the app can reach the API and the database.
+Open http://localhost:3000 and sign up or log in. The status badge on the Profile page shows whether the
+app can reach the API and the database.
 
-Windows setup, Foundry access, and troubleshooting are covered in the [backend README](backend/README.md) and the
-[frontend README](frontend/README.md).
+Windows setup, OCR tools and troubleshooting are in the [backend README](backend/README.md) and the
+[frontend README](frontend/README.md). If styles look out of date after pulling, stop `npm run dev`, delete
+`frontend/.next` and start it again.
 
-## Configuration
-
-| File | Variable | Purpose |
-| --- | --- | --- |
-| `backend/.env` | `DATABASE_URL` | Supabase PostgreSQL connection (transaction pooler, port 6543) |
-| | `MIGRATION_DATABASE_URL` | Session pooler (port 5432) for Alembic; used by the deploy (`BACKEND_ENV`) |
-| | `CORS_ORIGINS` | Frontend origins allowed to call the API (never `*`) |
-| | `SUPABASE_URL` | Supabase project, used to verify login tokens |
-| | `FOUNDRY_PROJECT_ENDPOINT`, `FOUNDRY_AGENT_NAME` | Résumé classification Agent |
-| | `SKILL_GAP_FOUNDRY_PROJECT_ENDPOINT`, `SKILL_GAP_FOUNDRY_AGENT_NAME` | Skill gap evidence Agent |
-| | `JOB_ANALYSIS_*` | Job-description extraction Agent and its local queue |
-| `frontend/.env.local` | `NEXT_PUBLIC_API_URL` | Backend URL (public: never put secrets here) |
-| | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase Auth (publishable key only) |
-
-See `backend/.env.example` and `frontend/.env.example` for every variable.
-
-Never commit `.env` or `.env.local`.
-
-## Testing
+## Tests
 
 ```bash
-cd backend && python -m unittest discover -s tests -v   # also runs in CI
-cd frontend && npm test && npm run lint && npm run typecheck && npm run build
-cd frontend && npm run test:components   # component tests
-cd frontend && npm run test:e2e   # browser tests against a mocked API; see frontend/README.md
+cd backend && python -m unittest discover -s tests          # unit tests, no database or network needed
+cd frontend && npm run lint && npm run typecheck && npm test && npm run test:components
+cd frontend && npm run test:e2e                             # browser tests against a mocked API
 ```
 
-`backend/tests/manual_resume_smoke.py` runs a live test against the Foundry Agent. It is not part of CI.
+CI runs these on pull requests to `dev` (the frontend checks when `frontend/` changes) and again before
+every deploy.
 
-## Data collection
+## Deployment
 
-```bash
-cd backend
-python -m scripts.ingest_postings          # all boards in data/companies.yaml; run once a day
-python -m scripts.probe_boards             # find job boards for companies in data/company_candidates.yaml
+Every push to `dev` that passes the tests deploys automatically ([deploy.yml](.github/workflows/deploy.yml)
+runs [deploy/azure.sh](deploy/azure.sh)):
+
+1. Builds the frontend and backend Docker images and pushes them to GitHub Container Registry.
+2. Applies pending database migrations and refreshes the market snapshot.
+3. Rolls out both apps on Azure Container Apps (`careergps-web` and `careergps-api`).
+
+Backend settings come from the `BACKEND_ENV` repository secret, so a change to `backend/.env` must also go
+there.
+
+## Project layout
+
+```text
+careergps/
+├── backend/            FastAPI service
+│   ├── app/            routes (api/), settings (core/), models, schemas, services
+│   ├── data/           job-board list, resource catalogs, UW–Madison course data
+│   ├── migrations/     Alembic database migrations
+│   ├── scripts/        ingest, job analysis, demand snapshot, catalog and Agent setup
+│   └── tests/
+├── frontend/           Next.js app
+│   ├── app/            pages: auth, onboarding, dashboard, destinations, gaps, resources, plan, profile
+│   ├── components/     one folder per page, plus shared layout and UI
+│   ├── lib/            API client (lib/api/, one file per backend area), helpers
+│   └── e2e/            Playwright browser tests
+├── deploy/azure.sh     build and deploy to Azure
+├── docs/               decisions, specs, contracts, test guides
+└── .github/workflows/  tests, deploy, weekly data job
 ```
 
-Job-description extraction (`scripts.job_posting_analysis_worker`) and market demand snapshots
-(`scripts.build_demand_snapshot`) run weekly after the ingest; see the
-[backend README](backend/README.md#job-posting-analysis).
+**Tech stack:** Next.js 16, React 19, TypeScript, Tailwind CSS v4 and shadcn/ui on the frontend; Python
+3.12, FastAPI, Pydantic, SQLAlchemy 2 and Alembic on the backend; Supabase for PostgreSQL and Auth;
+Microsoft Foundry for the Agents; Azure Container Apps for hosting.
 
 ## Contributing
 
 - Branch off `dev` and open pull requests into `dev`. `main` is the release branch.
-- Use Conventional Commits with a scope, for example `feat(backend): ...`, `fix(frontend): ...`, `docs: ...`.
-- **Database changes only go through Alembic migrations.** Never edit an applied migration. Enable row-level
-  security on every new table. The deploy applies migrations to the shared database after a merge to `dev`;
-  never run `alembic upgrade` against it yourself (try migrations on a local Postgres). If CI reports multiple
-  heads, set your migration's `down_revision` to the newest migration on `dev`.
-- Frontend screens must work from 320px to 2560px wide and with a larger browser font. See the responsive rules in
-  the [frontend README](frontend/README.md#responsive-rules).
+- Commit messages follow Conventional Commits with a scope: `feat(backend): …`, `fix(frontend): …`,
+  `docs: …`.
+- Database changes go only through Alembic migrations. Never edit an applied migration, and enable row-level
+  security on every new table. Try migrations on a local Postgres. Never run `alembic upgrade` against the
+  shared database: the deploy applies migrations.
+- Screens must work from 320px to 2560px wide and with a larger browser font
+  ([responsive rules](frontend/README.md#responsive-rules)).
 
-## Documentation
+## More documentation
 
-- [Backend README](backend/README.md): setup, résumé pipeline, schema workflow, database rules
-- [Frontend README](frontend/README.md): setup, API client, responsive rules, Copilot
-- [Architecture decision records](docs/decisions/)
-- [Sign-up and login spec](docs/specs/SPEC-001-signup-and-login.md)
-- [Supabase database test plan](docs/testing/SUPABASE_DATABASE_TEST_PLAN.md)
-- [Skill gaps: local web test](docs/testing/SKILL_GAP_WEB_LOCAL.md)
-- [Résumé classifier prompt](docs/resume-classifier-agent-prompt.md)
+- [Backend README](backend/README.md): setup, résumé pipeline, job analysis, scoring, database tables, Copilot
+- [Frontend README](frontend/README.md): setup, tests, API client, sign-up and login
+- [Architecture decisions](docs/decisions/)
+- [Copilot product guide](docs/copilot-product-guide.md)
+- [Test guides](docs/testing/)
