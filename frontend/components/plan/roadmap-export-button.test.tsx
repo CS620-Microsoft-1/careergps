@@ -33,7 +33,8 @@ beforeEach(() => {
     items: [planItem("sql-course")], saved: new Map(), pending: new Set(), justCompleted: null, justSaved: null,
     setStatus: vi.fn(), remove: vi.fn(), toggleSaved: vi.fn(),
     savePlan: vi.fn().mockResolvedValue(true),
-    savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn() });
+    savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn(), savedPlanPending: new Set(),
+      archiveSavedPlan: vi.fn(), followSavedPlan: vi.fn(), deleteSavedPlan: vi.fn(), });
   vi.mocked(useTakenCourses).mockReturnValue({ ready: true, taken: new Set(), pending: new Set(),
     mark: vi.fn(), unmark: vi.fn(), noteTaken: vi.fn() });
 });

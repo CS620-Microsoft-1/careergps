@@ -6,7 +6,10 @@ import { useTakenCourses } from "@/components/plan/taken-courses-provider";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { errorMessage } from "@/lib/api/client";
 import { getPlan, getResources, removePlanItem, setPlanItem } from "@/lib/api/resources";
-import { getSavedPlans, savePlan as createSavedPlan } from "@/lib/api/saved-plans";
+import {
+  deleteSavedPlan as deleteSavedPlanRequest, followSavedPlan as followSavedPlanRequest, getSavedPlans,
+  savePlan as createSavedPlan, setSavedPlanArchived,
+} from "@/lib/api/saved-plans";
 import type { JobFamily, PlanItem, PlanStatus, Resource, SavedPlanCreate, SavedPlanSummary } from "@/types/api";
 
 type PlanState = {
@@ -44,6 +47,14 @@ type PlanContextValue = PlanState & {
   savedPlans: SavedPlansState;
   /** Reload the saved plans, e.g. after a step's done state changed their progress. */
   refreshSavedPlans: () => Promise<void>;
+  /** Saved plan ids with an archive, follow or delete in flight. */
+  savedPlanPending: Set<string>;
+  /** Archive a saved plan (shown under Archived) or restore it. Resolves false (actionError set) on failure. */
+  archiveSavedPlan: (id: string, archived: boolean) => Promise<boolean>;
+  /** Make a saved plan's step order the current one again; the plan's items reorder. */
+  followSavedPlan: (id: string) => Promise<boolean>;
+  /** Delete a saved plan only; its resources stay in the plan. */
+  deleteSavedPlan: (id: string) => Promise<boolean>;
   actionError?: string;
 };
 
@@ -63,6 +74,7 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
   const [justCompleted, setJustCompleted] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState<string | null>(null);
   const [savedPlans, setSavedPlans] = useState<SavedPlansState>({ family: null, status: "idle", plans: [] });
+  const [savedPlanPending, setSavedPlanPending] = useState<Set<string>>(new Set());
 
   useEffect(() => {
     if (!activeFamily) return;
@@ -177,6 +189,45 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
       });
     }
   }, [state.family]);
+  /** Runs one saved-plan action with its id marked pending; false (with actionError set) when it fails. */
+  const trackSavedPlan = useCallback(async (id: string, fallback: string, work: () => Promise<void>) => {
+    setSavedPlanPending((current) => new Set(current).add(id));
+    setActionError(undefined);
+    try {
+      await work();
+      return true;
+    } catch (error) {
+      setActionError(errorMessage(error, fallback));
+      return false;
+    } finally {
+      setSavedPlanPending((current) => {
+        const next = new Set(current);
+        next.delete(id);
+        return next;
+      });
+    }
+  }, []);
+
+  const replaceSavedPlan = useCallback((updated: SavedPlanSummary) => setSavedPlans((current) =>
+    current.family !== updated.job_family ? current
+      : { ...current, plans: current.plans.map((p) => p.id === updated.id ? updated : p) }), []);
+
+  const archiveSavedPlan = useCallback((id: string, archived: boolean) => trackSavedPlan(id,
+    archived ? "The plan could not be archived. Try again." : "The plan could not be restored. Try again.",
+    async () => replaceSavedPlan(await setSavedPlanArchived(id, archived))), [replaceSavedPlan, trackSavedPlan]);
+
+  const followSavedPlan = useCallback((id: string) => trackSavedPlan(id,
+    "The plan's order could not be applied. Try again.", async () => {
+      const plan = await followSavedPlanRequest(id);
+      setState((current) => current.family !== plan.job_family ? current : { ...current, items: plan.items });
+    }), [trackSavedPlan]);
+
+  const deleteSavedPlan = useCallback((id: string) => trackSavedPlan(id,
+    "The plan could not be deleted. Try again.", async () => {
+      await deleteSavedPlanRequest(id);
+      setSavedPlans((current) => ({ ...current, plans: current.plans.filter((p) => p.id !== id) }));
+    }), [trackSavedPlan]);
+
   const toggleSaved = useCallback(
     (resourceId: string) => saved.has(resourceId) ? remove(resourceId) : setStatus(resourceId, "saved"),
     [remove, saved, setStatus],
@@ -188,7 +239,8 @@ export function PlanProvider({ children }: { children: React.ReactNode }) {
     : { family: activeFamily, status: activeFamily ? "loading" as const : "idle" as const, resources: [], items: [] };
   return (
     <PlanContext value={{ ...current, saved: current === state ? saved : new Map(), pending, justCompleted, justSaved, setStatus, remove,
-      toggleSaved, savePlan, savedPlans: currentSavedPlans, refreshSavedPlans, actionError }}>
+      toggleSaved, savePlan, savedPlans: currentSavedPlans, refreshSavedPlans, savedPlanPending, archiveSavedPlan,
+      followSavedPlan, deleteSavedPlan, actionError }}>
       {children}
     </PlanContext>
   );

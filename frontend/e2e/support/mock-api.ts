@@ -11,6 +11,9 @@ import type {
   Resource,
   ResumeCourseMatches,
   ResumeSummary,
+  SavedPlanCreate,
+  SavedPlanDetail,
+  SavedPlanSummary,
   TakenCourse,
   TakenCourseList,
 } from "../../types/api";
@@ -34,7 +37,13 @@ type Options = {
   resumeCourseMatches?: string[];
   /** Status DELETE /me answers with: 204 (deleted) when left out. The real account is never touched. */
   deleteAccountStatus?: number;
+  /** Saved action plans that exist when the page loads, oldest first. */
+  savedPlans?: SeededPlan[];
 };
+
+/** A saved plan as stored: the request it was saved from, when, and whether it is archived. */
+export type SeededPlan = { body: SavedPlanCreate; id?: string; saved_at?: string; archived_at?: string | null };
+type StoredPlan = Required<SeededPlan>;
 
 const takenCourse = (course_id: string): TakenCourse => ({ course_id, source: "manual", created_at: "2026-10-02T00:00:00Z" });
 
@@ -47,9 +56,34 @@ export async function mockApi(page: Page, options: Options = {}) {
   const items = [...(options.planItems ?? [])];
   const listed = options.resources ?? resources;
   const taken = new Set(options.takenCourses ?? []);
+  const savedPlans: StoredPlan[] = (options.savedPlans ?? []).map((seed, index) => ({
+    id: `saved-${index + 1}`, saved_at: `2026-12-0${Math.min(index + 1, 9)}T15:00:00Z`, archived_at: null, ...seed,
+  }));
   let held: Promise<void> = Promise.resolve();
   const calls: Call[] = [];
   const basePath = new URL(API_URL).pathname.replace(/\/+$/, "");
+
+  /** Like plans.apply_order: steps get 1..N, every other item loses its position, done items stay done. */
+  const applyOrder = (steps: string[], alongside: string[]) => {
+    const kept: PlanItem[] = items.map((i) => ({ ...i, position: null }));
+    for (const id of [...steps, ...alongside]) {
+      if (!kept.some((i) => i.resource_id === id)) kept.push(planItem(id, "saved"));
+    }
+    for (const i of kept) i.position = steps.includes(i.resource_id) ? steps.indexOf(i.resource_id) + 1 : null;
+    items.splice(0, items.length, ...kept);
+  };
+  const ids = (plan: StoredPlan) => [...plan.body.steps, ...plan.body.alongside].map((item) => item.resource_id);
+  /** Like saved_plans.progress: only resources still listed count; done comes from the plan items. */
+  const summarize = (plan: StoredPlan): SavedPlanSummary => {
+    const counted = ids(plan).filter((id) => listed.some((r) => r.id === id));
+    const done = counted.filter((id) => items.some((i) => i.resource_id === id && i.status === "done")).length;
+    const total = counted.length;
+    const { job_family, title, summary, mode, skill_ids, source } = plan.body;
+    return { job_family, title, summary, mode, skill_ids, source, id: plan.id, saved_at: plan.saved_at, archived_at: plan.archived_at, done, total,
+      percent: total ? Math.round((done * 100) / total) : 0,
+      status: done === 0 ? "not_started" : done === total ? "completed" : "in_progress" };
+  };
+  const findPlan = (id: string) => savedPlans.find((plan) => plan.id === decodeURIComponent(id));
 
   const reply = (method: string, path: string, query: URLSearchParams, body: unknown): Reply => {
     const family = (query.get("job_family") ?? "data_analyst") as JobFamily;
@@ -105,13 +139,47 @@ export async function mockApi(page: Page, options: Options = {}) {
     if (method === "PUT" && path === "/plan/suggested") {
       // Like the backend: steps get 1..N, every other item loses its position, done items stay done.
       const { steps, alongside } = body as { steps: string[]; alongside: string[] };
-      const kept: PlanItem[] = items.map((i) => ({ ...i, position: null }));
-      for (const id of [...steps, ...alongside]) {
-        if (!kept.some((i) => i.resource_id === id)) kept.push(planItem(id, "saved"));
-      }
-      for (const i of kept) i.position = steps.includes(i.resource_id) ? steps.indexOf(i.resource_id) + 1 : null;
-      items.splice(0, items.length, ...kept);
+      applyOrder(steps, alongside);
       return ok({ job_family: family, items } satisfies Plan);
+    }
+    if (method === "POST" && path === "/plan/saved") {
+      const created: StoredPlan = { body: body as SavedPlanCreate, id: `saved-${savedPlans.length + 1}`,
+        saved_at: new Date().toISOString(), archived_at: null };
+      savedPlans.push(created);
+      applyOrder(created.body.steps.map((i) => i.resource_id), created.body.alongside.map((i) => i.resource_id));
+      return { status: 201, json: { saved_plan: summarize(created),
+        plan: { job_family: created.body.job_family, items } satisfies Plan } };
+    }
+    if (method === "GET" && path === "/plan/saved") {
+      const mine = savedPlans.filter((plan) => plan.body.job_family === family)
+        .sort((a, b) => b.saved_at.localeCompare(a.saved_at));
+      return ok({ job_family: family, saved_plans: mine.map(summarize) });
+    }
+    if ((match = path.match(/^\/plan\/saved\/([^/]+)(\/follow)?$/))) {
+      const plan = findPlan(match[1]);
+      if (!plan) return notFound("Saved plan not found");
+      if (method === "GET" && !match[2]) {
+        const detail = (item: SavedPlanCreate["steps"][number]) => {
+          const resource = listed.find((r) => r.id === item.resource_id) ?? null;
+          return { ...item, resource,
+            done: items.some((i) => i.resource_id === item.resource_id && i.status === "done") };
+        };
+        return ok({ ...summarize(plan), skill_gap_run_id: plan.body.skill_gap_run_id,
+          steps: plan.body.steps.map(detail), alongside: plan.body.alongside.map(detail) } satisfies SavedPlanDetail);
+      }
+      if (method === "PATCH" && !match[2]) {
+        const { archived } = body as { archived: boolean };
+        plan.archived_at = archived ? (plan.archived_at ?? new Date().toISOString()) : null;
+        return ok(summarize(plan));
+      }
+      if (method === "POST" && match[2]) {
+        applyOrder(plan.body.steps.map((i) => i.resource_id), plan.body.alongside.map((i) => i.resource_id));
+        return ok({ job_family: plan.body.job_family, items } satisfies Plan);
+      }
+      if (method === "DELETE" && !match[2]) {
+        savedPlans.splice(savedPlans.indexOf(plan), 1);
+        return { status: 204 };
+      }
     }
     if (method === "DELETE" && (match = path.match(/^\/plan\/items\/(.+)$/))) {
       const id = decodeURIComponent(match[1]);

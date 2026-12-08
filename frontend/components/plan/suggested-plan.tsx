@@ -250,7 +250,7 @@ const hasNumber = (text: string) => /\d/.test(text);
  * Provider, then time · cost · level, always in that order so cards compare at a glance. A detail a type
  * doesn't have is skipped.
  */
-function ResourceDetails({ resource }: { resource: Resource }) {
+export function ResourceDetails({ resource }: { resource: Resource }) {
   const parts = [
     resource.provider && { key: "provider", text: resource.provider, mono: false },
     resource.time && { key: "time", text: resource.time, mono: hasNumber(resource.time) },

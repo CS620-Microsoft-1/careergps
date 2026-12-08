@@ -37,7 +37,8 @@ function mockPlan(items: PlanItem[] = [], overrides: Partial<Plan> = {}) {
     family: "data_analyst", status: "ready", resources, items,
     saved: new Map(items.map((item) => [item.resource_id, item])), pending: new Set(),
     justCompleted: null, justSaved: null, setStatus: vi.fn(), remove: vi.fn(), toggleSaved: vi.fn(), savePlan: vi.fn(),
-      savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn(),
+      savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn(), savedPlanPending: new Set(),
+      archiveSavedPlan: vi.fn(), followSavedPlan: vi.fn(), deleteSavedPlan: vi.fn(),
     ...overrides,
   });
 }

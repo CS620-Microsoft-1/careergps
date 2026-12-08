@@ -22,7 +22,8 @@ function mockPlan(items: PlanItem[] = [], pending: string[] = []) {
     family: "data_analyst", status: "ready", resources, items,
     saved: new Map(items.map((item) => [item.resource_id, item])), pending: new Set(pending),
     justCompleted: null, justSaved: null, setStatus: vi.fn(), remove: vi.fn(), toggleSaved, savePlan,
-    savedPlans: { family: "data_analyst", status: "ready", plans: [] }, refreshSavedPlans: vi.fn(),
+    savedPlans: { family: "data_analyst", status: "ready", plans: [] }, refreshSavedPlans: vi.fn(), savedPlanPending: new Set(),
+      archiveSavedPlan: vi.fn(), followSavedPlan: vi.fn(), deleteSavedPlan: vi.fn(),
   });
 }
 

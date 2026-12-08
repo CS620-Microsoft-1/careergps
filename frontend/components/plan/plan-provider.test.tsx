@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PlanProvider, usePlan } from "@/components/plan/plan-provider";
 import { useSkillGapAnalysis } from "@/components/skill-gaps/skill-gap-provider";
 import { getPlan, getResources, removePlanItem, setPlanItem } from "@/lib/api/resources";
-import { getSavedPlans, savePlan } from "@/lib/api/saved-plans";
+import { deleteSavedPlan, followSavedPlan, getSavedPlans, savePlan, setSavedPlanArchived } from "@/lib/api/saved-plans";
 import { planItem, resources } from "@/test/fixtures";
 import type { SavedPlanCreate, SavedPlanSummary } from "@/types/api";
 
@@ -14,7 +14,9 @@ vi.mock("@/components/plan/taken-courses-provider", () => ({ useTakenCourses: ()
 vi.mock("@/lib/api/resources", () => ({
   getPlan: vi.fn(), getResources: vi.fn(), removePlanItem: vi.fn(), setPlanItem: vi.fn(),
 }));
-vi.mock("@/lib/api/saved-plans", () => ({ getSavedPlans: vi.fn(), savePlan: vi.fn() }));
+vi.mock("@/lib/api/saved-plans", () => ({
+  deleteSavedPlan: vi.fn(), followSavedPlan: vi.fn(), getSavedPlans: vi.fn(), savePlan: vi.fn(), setSavedPlanArchived: vi.fn(),
+}));
 
 const summary = (id: string, done = 0): SavedPlanSummary => ({
   id, job_family: "data_analyst", title: `Plan ${id}`, summary: "", mode: "full", skill_ids: ["sql"], source: "agent",
@@ -34,6 +36,11 @@ function Probe() {
     <p>items: {plan.items.map((item) => `${item.resource_id}=${item.status}`).join(",")}</p>
     <p>saved plans: {plan.savedPlans.status} {plan.savedPlans.plans.map((p) => `${p.id}:${p.percent}`).join(",")}</p>
     <p>error: {plan.actionError ?? ""}</p>
+    <p>archived: {plan.savedPlans.plans.filter((p) => p.archived_at).map((p) => p.id).join(",")}</p>
+    <p>positions: {plan.items.map((item) => `${item.resource_id}@${item.position ?? "-"}`).join(",")}</p>
+    <button onClick={() => void plan.archiveSavedPlan("a", true)}>archive</button>
+    <button onClick={() => void plan.followSavedPlan("a")}>follow</button>
+    <button onClick={() => void plan.deleteSavedPlan("a")}>delete</button>
     <button onClick={() => void plan.savePlan(body)}>save</button>
     <button onClick={() => void plan.setStatus("sql-course", "done")}>done</button>
     <button onClick={() => void plan.setStatus("sql-project", "saved")}>add</button>
@@ -111,5 +118,34 @@ describe("PlanProvider saved plans", () => {
     expect(await screen.findByText("saved plans: ready a:0")).toBeInTheDocument();
     expect(removePlanItem).toHaveBeenCalledWith("data_analyst", "sql-course");
     await waitFor(() => expect(getSavedPlans).toHaveBeenCalledTimes(3));
+  });
+
+  it("archives, follows and deletes a saved plan", async () => {
+    vi.mocked(setSavedPlanArchived).mockResolvedValue({ ...summary("a"), archived_at: "2026-12-09T00:00:00Z" });
+    vi.mocked(followSavedPlan).mockResolvedValue({ job_family: "data_analyst",
+      items: [{ ...planItem("sql-course"), position: 1 }, { ...planItem("sql-project"), position: 2 }] });
+    vi.mocked(deleteSavedPlan).mockResolvedValue(undefined);
+    renderProvider();
+    await screen.findByText("saved plans: ready a:0");
+
+    await userEvent.click(screen.getByRole("button", { name: "archive" }));
+    expect(await screen.findByText("archived: a")).toBeInTheDocument();
+    expect(setSavedPlanArchived).toHaveBeenCalledWith("a", true);
+
+    await userEvent.click(screen.getByRole("button", { name: "follow" }));
+    expect(await screen.findByText("positions: sql-course@1,sql-project@2")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "delete" }));
+    expect(await screen.findByText(/^saved plans: ready\s*$/)).toBeInTheDocument();
+    expect(deleteSavedPlan).toHaveBeenCalledWith("a");
+  });
+
+  it("reports a failed saved-plan action and keeps the plan", async () => {
+    vi.mocked(deleteSavedPlan).mockRejectedValue(new Error("down"));
+    renderProvider();
+    await screen.findByText("saved plans: ready a:0");
+    await userEvent.click(screen.getByRole("button", { name: "delete" }));
+    expect(await screen.findByText("error: The plan could not be deleted. Try again.")).toBeInTheDocument();
+    expect(screen.getByText("saved plans: ready a:0")).toBeInTheDocument();
   });
 });

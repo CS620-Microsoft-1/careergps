@@ -42,7 +42,8 @@ describe("PlanView suggestions", () => {
     vi.mocked(usePlan).mockReturnValue({ family: "data_analyst", status: "ready", resources,
       items: [], saved: new Map(), pending: new Set(), justCompleted: null, justSaved: null,
       setStatus: vi.fn(), remove: vi.fn(), toggleSaved: vi.fn(), savePlan: vi.fn(),
-      savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn() });
+      savedPlans: { family: null, status: "idle", plans: [] }, refreshSavedPlans: vi.fn(), savedPlanPending: new Set(),
+      archiveSavedPlan: vi.fn(), followSavedPlan: vi.fn(), deleteSavedPlan: vi.fn(), });
   });
 
   it("requires a completed analysis before offering suggestions", () => {
