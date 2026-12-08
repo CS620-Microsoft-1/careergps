@@ -30,6 +30,7 @@ from sqlalchemy.orm import sessionmaker
 from app.models.skill_gap import SkillGapResult, SkillGapRunBranch, SkillGapRunRecord
 from app.services.skill_gaps.match import summarize_match
 from app.services.skill_gaps.persistence import STORAGE_SCHEMA_VERSION
+from app.services.run_cache import DbRunCache
 from app.services.skill_gaps.run_store import ActiveRunExists, DbRunStore
 from tempfile import TemporaryDirectory
 
@@ -356,6 +357,27 @@ class ManagerWithDbRunStorePostgresTests(_PostgresCase):
                 self.assertEqual("failed", restarted.get(state["id"], user_id=USER_ID).status)
             self.assertEqual(("failed", "failed"), (self.run_row(state["id"]).status, self.run_row(state["id"]).phase))
             manager.close()
+
+
+class DbRunCachePostgresTests(_PostgresCase):
+    def test_round_trip_first_answer_wins_and_the_run_cascade_removes_it(self) -> None:
+        state = self.state()
+        self.store.create(state, reviewed_resume(), **RUN_FIELDS)
+        cache, run_id, key = DbRunCache(self.Session), state["id"], "f" * 64
+        self.assertIsNone(cache.get(run_id, "project_picks"))
+        cache.put(run_id, "project_picks", {"source": "agent", "recommendations": [{"project_id": "a"}]})
+        cache.put(run_id, "project_picks", {"source": "agent", "recommendations": [{"project_id": "b"}]})
+        cache.put(run_id, "action_plan", {"plans": []}, key)
+        self.assertEqual(cache.get(run_id, "project_picks")["recommendations"], [{"project_id": "a"}])
+        self.assertEqual(cache.get(run_id, "action_plan", key), {"plans": []})
+        self.assertIsNone(cache.get(run_id, "action_plan", "0" * 64))
+        with self.engine.begin() as connection:
+            connection.execute(text("DELETE FROM resumes WHERE id = :id"), {"id": self.resume_id})
+        self.assertIsNone(cache.get(run_id, "project_picks"))
+
+    def test_a_run_that_is_gone_is_logged_not_raised(self) -> None:
+        with self.assertLogs("app.services.run_cache", "WARNING"):
+            DbRunCache(self.Session).put(uuid4().hex, "project_picks", {"source": "agent"})
 
 
 if __name__ == "__main__":

@@ -146,6 +146,7 @@ NOT_RECORDING = {
     "DatabaseResults.save": "calls save_result",
     "DatabaseResults.record_failure": "excludes a posting from the next run; the run summary counts it",
     "select_batch": "records duplicates found while choosing; the run summary counts them",
+    "DbRunCache.put": "a cached Agent answer for a run, no student input; the Agent call is in agent_calls",
 }
 _WRITES = re.compile(r"\.commit\(\)|session\.begin\(\)")
 
@@ -162,7 +163,7 @@ class CoverageTests(unittest.TestCase):
         files = [BACKEND_ROOT / "app/services/accounts.py", BACKEND_ROOT / "app/services/student_courses.py",
                  BACKEND_ROOT / "app/services/plans.py", BACKEND_ROOT / "app/services/skill_gaps/run_store.py",
                  BACKEND_ROOT / "app/services/postings/ingest.py", BACKEND_ROOT / "app/services/agent_calls.py",
-                 BACKEND_ROOT / "app/services/audit.py",
+                 BACKEND_ROOT / "app/services/audit.py", BACKEND_ROOT / "app/services/run_cache.py",
                  BACKEND_ROOT / "app/services/job_analysis_results.py", *sorted((BACKEND_ROOT / "scripts").glob("*.py"))]
         unlisted = []
         for path in files:
@@ -174,7 +175,7 @@ class CoverageTests(unittest.TestCase):
     def test_writes_in_other_services_are_known(self) -> None:
         """Services not checked above must not commit, except the local job analysis store (SQLite)."""
         checked = {"accounts.py", "student_courses.py", "plans.py", "run_store.py", "ingest.py", "agent_calls.py",
-                   "audit.py", "local_job_analysis_store.py", "job_analysis_results.py"}
+                   "audit.py", "local_job_analysis_store.py", "job_analysis_results.py", "run_cache.py"}
         committing = [str(path.relative_to(BACKEND_ROOT)) for path in (BACKEND_ROOT / "app").rglob("*.py")
                       if path.name not in checked and re.search(r"\.commit\(\)|session\.begin\(\)",
                                                                 path.read_text(encoding="utf-8"))]

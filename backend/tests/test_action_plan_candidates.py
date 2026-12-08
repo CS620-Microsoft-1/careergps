@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app.schemas.certifications import Certification
+from app.services.run_cache import JsonRunCache
 from app.services.action_plans import candidates as module
 from app.services.action_plans.candidates import (
     Picks, Sources, UnknownGap, agent_payload, build_candidates, cached_project_picks, gaps_from_report,
@@ -174,19 +175,19 @@ class CachedPicksTest(unittest.TestCase):
     def test_reads_agent_picks_in_order(self) -> None:
         self.write("project_recommendations/skill_ids", {"source": "agent", "recommendations": [
             {"project_id": "b"}, {"project_id": "a"}, {"project_id": "b"}]})
-        self.assertEqual(cached_project_picks(RUN_ID, self.root), ("b", "a"))
+        self.assertEqual(cached_project_picks(RUN_ID, JsonRunCache(self.root)), ("b", "a"))
 
     def test_ignores_picks_from_before_skill_id_matching(self) -> None:
         self.write("project_recommendations", {"source": "agent", "recommendations": [{"project_id": "old"}]})
-        self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
+        self.assertEqual(cached_project_picks(RUN_ID, JsonRunCache(self.root)), ())
 
     def test_missing_corrupt_rule_or_bad_id_gives_nothing(self) -> None:
-        self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
+        self.assertEqual(cached_project_picks(RUN_ID, JsonRunCache(self.root)), ())
         self.write("project_recommendations/skill_ids", "{not json")
-        self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
+        self.assertEqual(cached_project_picks(RUN_ID, JsonRunCache(self.root)), ())
         self.write("project_recommendations/skill_ids", {"source": "rules", "recommendations": [{"project_id": "a"}]})
-        self.assertEqual(cached_project_picks(RUN_ID, self.root), ())
-        self.assertEqual(cached_project_picks("../../etc", self.root), ())
+        self.assertEqual(cached_project_picks(RUN_ID, JsonRunCache(self.root)), ())
+        self.assertEqual(cached_project_picks("../../etc", JsonRunCache(self.root)), ())
 
 
 class LoadSourcesTest(unittest.TestCase):
@@ -200,7 +201,7 @@ class LoadSourcesTest(unittest.TestCase):
     def test_uses_rule_picks_when_no_cache(self) -> None:
         p = self.patches()
         with tempfile.TemporaryDirectory() as directory, p[0], p[1], p[2], p[3], p[4]:
-            result = load_sources(FAMILY, None, GAPS, RUN_ID, Path(directory))
+            result = load_sources(FAMILY, None, GAPS, RUN_ID, JsonRunCache(Path(directory)))
         self.assertEqual(result.project_picks, Picks(("p_rule",), "rules"))
         self.assertEqual(result.certification_picks, Picks(("c_cloud",), "rules"))
 
@@ -213,7 +214,7 @@ class LoadSourcesTest(unittest.TestCase):
                 json.dumps({"source": "agent", "recommendations": [{"project_id": "p_test"}]}))
             p = self.patches()
             with p[0] as shortlist, p[1], p[2], p[3], p[4] as rules:
-                result = load_sources(FAMILY, None, GAPS, RUN_ID, root)
+                result = load_sources(FAMILY, None, GAPS, RUN_ID, JsonRunCache(root))
         self.assertEqual(result.project_picks, Picks(("p_test",), "project_agent"))
         rules.assert_not_called()
         # The project Agent's own shortlist function gets the role and the verified gaps.

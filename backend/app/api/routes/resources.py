@@ -3,7 +3,6 @@ recommendations from the resources agent."""
 from collections import defaultdict
 import json
 import logging
-import re
 from threading import Lock
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -11,7 +10,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_account_service, get_current_db_user, get_current_user, get_db
-from app.core.config import BACKEND_ROOT, PROJECT_PICKS_SUBDIR, get_settings
+from app.core.config import get_settings
 from app.models import User
 from app.schemas.resources import Plan, PlanItem, PlanItemUpdate, ResourceList, SuggestedPlanSave
 from app.schemas.skill_gap_web import JobFamily
@@ -20,16 +19,13 @@ from app.services.accounts import AccountService
 from app.services.resources import FAMILY_TO_CATALOG, resources_for
 from app.services.student_courses import record_done_course
 from app.services.resources_agent import rank_projects, recommend_projects
+from app.services.run_cache import RunCache, get_run_cache
 from app.services.skill_gaps.assets import ASSET_ROOT
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
-from app.services.skill_gaps.storage import load, save_json
 
 router = APIRouter(tags=["resources"])
 logger = logging.getLogger(__name__)
 
-# Agent picks per completed run, so a page visit doesn't pay for another model call.
-PROJECT_PICKS_DIR = BACKEND_ROOT / "local_results" / PROJECT_PICKS_SUBDIR
-_RUN_ID = re.compile(r"[0-9a-f]{32}\Z")
 _picks_locks: defaultdict[str, Lock] = defaultdict(Lock)
 _picks_locks_guard = Lock()
 
@@ -126,6 +122,7 @@ def projects_from_skill_gap(
     user: User = Depends(get_current_db_user),
     accounts: AccountService = Depends(get_account_service),
     manager: SkillGapRunManager = Depends(get_skill_gap_run_manager),
+    cache: RunCache = Depends(get_run_cache),
 ):
     try:
         run = manager.get(request.run_id, user_id=user.id)
@@ -149,22 +146,25 @@ def projects_from_skill_gap(
     if not inputs["skill_gaps"]:
         return {"recommendations": [], "no_match_reason": "No scored skill gaps are available for this analysis.",
                 "source": "rules"}
-    # Only the default (no time budget) answer is cached; the rule fallback is free and never cached.
-    cache = PROJECT_PICKS_DIR / f"{run.id}.json" if request.available_hours is None and _RUN_ID.fullmatch(str(run.id)) else None
+    # Agent picks per run, so a page visit doesn't pay for another model call. Only the default
+    # (no time budget) answer is cached; the rule fallback is free and never cached.
+    cached = request.available_hours is None
     with _picks_locks_guard:
         lock = _picks_locks[str(run.id)]
     # One agent call per run, even when the page asks twice at once.
+    # shortcut: the lock is per process, so two replicas asking at once can each pay for a call;
+    # move it to a row lock if the API runs more than one replica.
     with lock:
-        if cache is not None and cache.exists():
-            return load(cache)
+        if cached and (hit := cache.get(str(run.id), "project_picks")) is not None:
+            return hit
         if get_settings().resources_project_endpoint:
             try:
                 result = {**recommend_projects(**inputs, available_hours=request.available_hours), "source": "agent"}
             except Exception as error:
                 logger.warning("Resources agent failed (%s); using gap ranking", type(error).__name__)
             else:
-                if cache is not None:
-                    save_json(cache, result)
+                if cached:
+                    cache.put(str(run.id), "project_picks", result)
                 return result
         return {**rank_projects(**inputs, available_hours=request.available_hours), "source": "rules"}
 

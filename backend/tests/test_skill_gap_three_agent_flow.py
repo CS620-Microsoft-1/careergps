@@ -26,6 +26,7 @@ from app.api.routes import resources as resource_routes
 from app.main import app
 from app.services.certifications.recommender import CertificationRecommender, get_certification_recommender
 from app.services.resources_agent import rank_projects
+from app.services.run_cache import JsonRunCache, get_run_cache
 from app.services.skill_gaps.runs import SkillGapRunManager, get_skill_gap_run_manager
 from app.services.skill_gaps.schema import build_schema
 from app.services.skill_gaps.skill_groups import GROUPS, build_group_format
@@ -81,8 +82,8 @@ class ThreeAgentFullFlowTests(unittest.TestCase):
         app.dependency_overrides[deps.get_account_service] = lambda: self.accounts
         app.dependency_overrides[get_skill_gap_run_manager] = lambda: self.manager
         app.dependency_overrides[get_certification_recommender] = lambda: self.recommender
+        app.dependency_overrides[get_run_cache] = lambda: JsonRunCache(self.root / "cache")
         self.patches = [
-            patch.object(resource_routes, "PROJECT_PICKS_DIR", self.root / "projects"),
             patch.object(resource_routes, "get_settings", return_value=SimpleNamespace(
                 resources_project_endpoint="https://fixture.invalid")),
             patch.object(resource_routes, "recommend_projects", side_effect=self.project_agent),

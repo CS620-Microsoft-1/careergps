@@ -1,7 +1,7 @@
 """Suggest an action plan for a completed Skill Gap run: action-plan-agent first, the rule plan as fallback.
 
 Flow: gaps → candidates (the specialists' shortlists) → Agent answer, validated → cards and Python-computed
-totals. Only Agent plans are cached, under local_results/action_plans/{run_id}/{key}.json. The key hashes
+totals. Only Agent plans are cached, per run and key in the run cache (app.services.run_cache). The key hashes
 everything the answer depends on (INPUT_JSON, the saved Instructions and response format, the Agent
 version), so a taken course, new specialist picks or a prompt edit gets a fresh plan. Rule plans are free
 and never cached, so a working Agent is never hidden behind an old fallback.
@@ -27,10 +27,10 @@ from app.schemas.action_plans import (
 from app.schemas.resources import Resource
 from app.schemas.skill_gap_web import SkillGapRun
 from app.services import agent_calls
-from app.services.skill_gaps.storage import load, save_json
+from app.services.run_cache import JsonRunCache, RunCache, get_run_cache
 from . import agent, rules
 from .candidates import (
-    LOCAL_RESULTS, Candidates, Sources, agent_payload, build_candidates, gaps_from_report, load_sources,
+    Candidates, Sources, agent_payload, build_candidates, gaps_from_report, load_sources,
     selected_gaps,
 )
 from .validation import validate
@@ -53,14 +53,15 @@ class _Cached(BaseModel):
 
 
 class ActionPlanner:
-    def __init__(self, directory: Path | None = None, *, settings: ActionPlanSettings | None = None,
+    def __init__(self, cache: RunCache | None = None, *, settings: ActionPlanSettings | None = None,
                  invoker: Callable[[dict], dict] | None = None, configured: Callable[[], bool] | None = None,
                  sources: SourceLoader | None = None, prompt_dir: Path = PROMPT_DIR) -> None:
-        self.directory = (directory or LOCAL_RESULTS / "action_plans").resolve()
+        # Local JSON unless given one; the API passes the database cache (get_action_planner).
+        self.cache = cache or JsonRunCache()
         self._settings = settings
         self._invoke = invoker or (lambda payload: agent.invoke(payload, settings=self.settings))
         self._configured = configured or (lambda: agent.is_configured(self.settings))
-        self._sources = sources or load_sources
+        self._sources = sources or (lambda *args: load_sources(*args, cache=self.cache))
         self._prompt_dir = prompt_dir
         self._locks: defaultdict[str, Lock] = defaultdict(Lock)
         self._locks_guard = Lock()
@@ -95,13 +96,15 @@ class ActionPlanner:
         emit("candidates", counts=dict(Counter(item["type"] for item in candidates.items)),
              samples=_samples(candidates.items))
         payload = agent_payload(mode, run.job_family, gaps, candidates)
-        path = self.directory / run.id / f"{self._cache_key(payload)}.json"
+        key = self._cache_key(payload)
 
         with self._locks_guard:
             lock = self._locks[run.id]
         # One Agent call per run, even when the page asks twice at once.
+        # shortcut: the lock is per process, so two replicas asking at once can each pay for a call;
+        # move it to a row lock if the API runs more than one replica.
         with lock:
-            cached = self._read(path)
+            cached = self._read(run.id, key)
             if cached is not None:
                 emit("cached")
                 return self._response(run, mode, "agent", cached.generated_at, cached.plans, candidates, gaps)
@@ -110,12 +113,9 @@ class ActionPlanner:
                 plans = self._agent_plans(payload, candidates, gaps, mode, emit) if candidates.items else None
             if plans is not None:
                 record = _Cached(generated_at=_now(), plans=plans)
-                try:
-                    save_json(path, record.model_dump(mode="json"))
-                except OSError:
-                    # Best effort, like _read: a cache that can't be written must not cost the student a
-                    # plan already built. The next request calls the Agent again. Run id only, no plan data.
-                    logger.warning("Could not cache the action plan for run %s", run.id)
+                # Best effort: a cache that can't be written must not cost the student a plan already
+                # built. The next request calls the Agent again.
+                self.cache.put(run.id, "action_plan", record.model_dump(mode="json"), key)
                 return self._response(run, mode, "agent", record.generated_at, plans, candidates, gaps)
 
         emit("rules")
@@ -145,13 +145,13 @@ class ActionPlanner:
         digest.update(f"\0{settings.action_plan_foundry_agent_name}\0{settings.pinned_agent_version}".encode("utf-8"))
         return digest.hexdigest()
 
-    @staticmethod
-    def _read(path: Path) -> _Cached | None:
-        try:
-            return _Cached.model_validate(load(path))
-        except FileNotFoundError:
+    def _read(self, run_id: str, key: str) -> _Cached | None:
+        value = self.cache.get(run_id, "action_plan", key)
+        if value is None:
             return None
-        except (OSError, ValueError):
+        try:
+            return _Cached.model_validate(value)
+        except ValueError:
             logger.warning("Ignoring an unreadable action plan cache")
             return None
 
@@ -213,7 +213,7 @@ _manager_lock = Lock()
 
 @lru_cache(maxsize=1)
 def _cached_planner() -> ActionPlanner:
-    return ActionPlanner()
+    return ActionPlanner(get_run_cache())
 
 
 def get_action_planner() -> ActionPlanner:
