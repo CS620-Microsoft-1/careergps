@@ -15,6 +15,7 @@ from app.services.skill_gaps.skill_groups import (
     merge_group_outputs, process_group_output, validate_group_output,
 )
 from app.services.skill_gaps.validation import validate_response
+from app.services.skill_gaps.market import current_market
 
 
 FAMILY = "ai_engineer"
@@ -208,7 +209,7 @@ class GroupAssemblyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = read_asset("core_catalog.json")
-        cls.market = read_asset("market_snapshot.json")
+        cls.market = current_market()[0]
 
     def setUp(self):
         self.payload = prepare(FAMILY, resume(), "example-resume", self.catalog)

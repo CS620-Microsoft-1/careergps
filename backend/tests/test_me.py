@@ -238,6 +238,56 @@ class DestinationUpsertTests(unittest.TestCase):
         db.commit.assert_called_once_with()
 
 
+class ConfirmedResumeReadTests(unittest.TestCase):
+    """Exercise the production reader, independent of the API's fake account service."""
+
+    def setUp(self) -> None:
+        from sqlalchemy.orm import Session
+
+        self.db = mock.MagicMock(spec=Session)
+        self.rows = {}
+        self.db.get.side_effect = lambda model, key: self.rows.get((model, key))
+        self.service = accounts.AccountService(self.db)
+        self.user = User(id=uuid.uuid4())
+
+    def tearDown(self) -> None:
+        for operation in ("add", "add_all", "flush", "commit", "execute", "delete"):
+            getattr(self.db, operation).assert_not_called()
+
+    def bind_resume(self, family, *, owner=None):
+        resume = accounts.new_resume(owner or self.user.id, ResumeSubmit.model_validate(resume_body()))
+        self.rows[Resume, resume.id] = resume
+        self.rows[Destination, (self.user.id, family)] = Destination(
+            user_id=self.user.id, job_family=family, resume_id=resume.id)
+        return resume
+
+    def test_reads_the_direction_binding_and_exact_confirmed_data(self):
+        current = self.bind_resume("ai_engineer")
+        other_direction = self.bind_resume("data_analyst")
+        # A later version exists, but the selected direction still points at current.
+        newer = accounts.new_resume(self.user.id, ResumeSubmit.model_validate(resume_body(original_filename="newer.pdf")))
+        self.rows[Resume, newer.id] = newer
+        snapshot = copy.deepcopy(current.confirmed_data)
+
+        result = self.service.get_resume(self.user, "ai_engineer")
+        self.assertIs(result, current)
+        self.assertEqual(snapshot, result.confirmed_data)
+        self.assertIs(self.service.get_resume(self.user, "data_analyst"), other_direction)
+
+    def test_missing_direction_or_resume_returns_none(self):
+        self.assertIsNone(self.service.get_resume(self.user, None))
+        self.db.get.assert_not_called()
+        self.assertIsNone(self.service.get_resume(self.user, "software_engineer"))
+        missing = self.bind_resume("ai_engineer")
+        del self.rows[Resume, missing.id]
+        self.assertIsNone(self.service.get_resume(self.user, "ai_engineer"))
+
+    def test_other_accounts_resume_cannot_be_read(self):
+        self.bind_resume("ai_engineer", owner=uuid.uuid4())
+        self.assertIsNone(self.service.get_resume(self.user, "ai_engineer"))
+        self.assertIsNone(self.service.get_resume(User(id=uuid.uuid4()), "ai_engineer"))
+
+
 class MeApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.key = new_signing_key()
@@ -477,6 +527,64 @@ class MeApiTests(unittest.TestCase):
             response = self.client.get("/me", headers=self.headers)
 
         self.assertEqual(503, response.status_code)
+
+
+class DeleteMeApiTests(unittest.TestCase):
+    """DELETE /me. The deleter is replaced, so nothing reaches Supabase or the database."""
+
+    def setUp(self) -> None:
+        self.key = new_signing_key()
+        verifier = SupabaseTokenVerifier(SUPABASE_URL, jwks_client=FakeJwks(self.key))
+        self.accounts = FakeAccountService()
+        self.deleted: list[uuid.UUID] = []
+        self.failure: Exception | None = None
+
+        def deleter(user_id: uuid.UUID) -> None:
+            if self.failure is not None:
+                raise self.failure
+            self.deleted.append(user_id)
+
+        app.dependency_overrides[deps.get_account_service] = lambda: self.accounts
+        app.dependency_overrides[deps.get_token_verifier] = lambda: verifier
+        app.dependency_overrides[deps.get_account_deleter] = lambda: deleter
+        self.addCleanup(app.dependency_overrides.clear)
+        self.client = TestClient(app)
+        self.user_id = uuid.uuid4()
+        self.headers = {"Authorization": f"Bearer {make_token(self.key, sub=str(self.user_id), email='ada@example.com')}"}
+
+    def test_requires_a_token(self) -> None:
+        response = self.client.delete("/me")
+
+        self.assertEqual(401, response.status_code)
+        self.assertEqual([], self.deleted)
+
+    def test_deletes_an_onboarded_account(self) -> None:
+        self.assertEqual(201, self.client.post("/me", json=onboarding_body(), headers=self.headers).status_code)
+
+        response = self.client.delete("/me", headers=self.headers)
+
+        self.assertEqual(204, response.status_code)
+        self.assertEqual(b"", response.content)
+        self.assertEqual([self.user_id], self.deleted)
+
+    def test_deletes_before_onboarding_is_finished(self) -> None:
+        response = self.client.delete("/me", headers=self.headers)
+
+        self.assertEqual(204, response.status_code)
+        self.assertEqual([self.user_id], self.deleted)
+
+    def test_maps_service_errors_without_internal_details(self) -> None:
+        from app.services.account_deletion import AccountDeletionFailed, AccountDeletionNotConfigured
+
+        cases = [(AccountDeletionNotConfigured("SUPABASE_SERVICE_ROLE_KEY missing"), 503),
+                 (AccountDeletionFailed("Supabase refused to delete the user (HTTP 500)."), 502)]
+        for error, expected in cases:
+            with self.subTest(status=expected):
+                self.failure = error
+                response = self.client.delete("/me", headers=self.headers)
+                self.assertEqual(expected, response.status_code)
+                self.assertNotIn(str(error), response.text)
+                self.assertNotIn("Supabase", response.text)
 
 
 if __name__ == "__main__":

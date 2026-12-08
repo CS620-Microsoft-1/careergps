@@ -5,14 +5,20 @@ import unittest
 from unittest.mock import MagicMock, patch
 import uuid
 
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.api import deps
 from app.core.security import SupabaseTokenVerifier
 from app.main import app
+from types import SimpleNamespace
+
 from app.services import plans
 from app.schemas.certifications import Certification
-from app.services.resources import _certification, family_skills, load_catalog, resources_for
+from app.services.copilot.online_courses import lookup_online_course
+from app.services.resources import (
+    _certification, certification_cost, family_skills, load_catalog, resources_for, school_details,
+)
 from app.services.skill_gaps.match import summarize_match
 from tests.support import SUPABASE_URL, FakeJwks, make_token, new_signing_key
 from tests.test_me import FakeAccountService, onboarding_body
@@ -66,6 +72,87 @@ class ResourceCatalogTests(unittest.TestCase):
             self.assertTrue(set(entry["skills"]) <= known, entry["id"])
 
 
+class CopilotOnlineCourseLookupTests(unittest.TestCase):
+    def test_kaggle_pandas_by_title_or_provider_and_title_matches_resources(self):
+        listed = next(entry for entry in load_catalog() if entry["id"] == "kaggle-pandas")
+        for query in ("Pandas", "Kaggle Learn Pandas", " kaggle   learn — PANDAS "):
+            with self.subTest(query=query):
+                course = lookup_online_course(query)
+                self.assertEqual(course, listed)
+                self.assertEqual(course["type"], "online_course")
+                course["skills"].clear()
+                self.assertTrue(listed["skills"])
+
+    def test_duplicate_titles_require_provider_and_return_only_public_fields(self):
+        first = {"id": "a", "type": "online_course", "title": "Intro", "provider": "A",
+                 "meta": "Self-paced", "description": "Practice", "skills": ["python"], "private_note": "internal"}
+        second = {**first, "id": "b", "provider": "B"}
+        with patch("app.services.resources.load_catalog", return_value=(first, second)):
+            with self.assertRaises(HTTPException) as ambiguous:
+                lookup_online_course("Intro")
+            self.assertEqual(ambiguous.exception.status_code, 409)
+            self.assertIn("A — Intro", ambiguous.exception.detail)
+            self.assertIn("B — Intro", ambiguous.exception.detail)
+            course = lookup_online_course("B Intro")
+            self.assertEqual(course, {k: v for k, v in second.items() if k != "private_note"})
+            self.assertNotIn("cost", course)
+            self.assertNotIn("time", course)
+
+    def test_unknown_and_non_public_courses_are_distinct_from_catalog_failure(self):
+        for entry in ({"id": "a", "type": "school_course", "title": "Intro"},
+                      {"id": "b", "type": "online_course", "school": "Example University", "title": "Intro"}):
+            with self.subTest(entry=entry), patch("app.services.resources.load_catalog", return_value=(entry,)):
+                self.assertIsNone(lookup_online_course("Intro"))
+        self.assertIsNone(lookup_online_course("course that is not listed"))
+        with patch("app.services.resources.load_catalog", side_effect=FileNotFoundError()):
+            with self.assertRaises(HTTPException) as unavailable:
+                lookup_online_course("Pandas")
+            self.assertEqual(unavailable.exception.status_code, 503)
+
+
+class CardDetailsTests(unittest.TestCase):
+    """time · cost · level for the suggested-plan cards (review on PR #58)."""
+
+    def test_every_online_course_has_a_cost(self) -> None:
+        for entry in load_catalog():
+            if entry["type"] == "online_course":
+                self.assertTrue(entry.get("cost"), entry["id"])
+
+    def test_each_type_gets_its_details(self) -> None:
+        by_type = {}
+        for entry in resources_for("data_analyst", "University of Wisconsin–Madison"):
+            by_type.setdefault(entry["type"], entry)
+        project, certification = by_type["project"], by_type["certification"]
+        self.assertRegex(project["time"], r"^\d+ h$")
+        self.assertIn(project["level"], {"Beginner", "Intermediate", "Advanced"})
+        self.assertNotIn("time", certification)
+        self.assertTrue(certification["cost"] and certification["level"])
+        self.assertTrue(by_type["online_course"]["cost"])
+
+    def test_certification_costs_are_short(self) -> None:
+        def cost(usd, note):
+            return certification_cost(SimpleNamespace(cost_usd=usd, cost_note=note))
+        self.assertEqual("Free", cost(0, "Free"))
+        self.assertEqual("$150 exam", cost(150, "Exam fee"))
+        self.assertEqual("$59/mo with Coursera Plus", cost(59, "Coursera Plus subscription, per month"))
+        self.assertEqual("$404 voucher", cost(404, "Exam voucher"))
+        self.assertEqual("Included with a subscription", cost(None, "Included with a subscription"))
+
+    def test_database_rows_get_time_and_cost_from_what_they_store(self) -> None:
+        def org(meta):
+            return school_details({"type": "student_org", "meta": meta})
+        self.assertEqual({"time": "Weekly coding meetups", "cost": "Free"}, org("Weekly coding meetups · free"))
+        self.assertEqual({"time": "Each semester", "cost": "$20 dues"}, org("Each semester · $20 dues"))
+        # Any other shape is kept whole as its time, so nothing is lost.
+        self.assertEqual({"time": "Weekly"}, org("Weekly"))
+        self.assertEqual({"time": "Fridays · in person"}, org("Fridays · in person"))
+        self.assertEqual({}, org(""))
+        course = {"type": "school_course", "meta": "Check the course guide for terms"}
+        self.assertEqual({"time": "3 credits"}, school_details({**course, "credits": "3"}))
+        self.assertEqual({"time": "1 credit"}, school_details({**course, "credits": "1"}))
+        self.assertEqual({}, school_details(course))
+
+
 def _skill(strength, required, preferred=0, n=100):
     return {"resume_evidence_strength": strength,
             "demand": {"N": n, "required_job_count": required, "preferred_only_job_count": preferred}}
@@ -96,16 +183,28 @@ class FakePlans:
     def set_status(self, session, user_id, family, resource_id, status):
         now = datetime.now(UTC).isoformat()
         item = self.rows.setdefault((user_id, family, resource_id), {"resource_id": resource_id, "saved_at": now,
-                                                                     "done_at": None})
+                                                                     "done_at": None, "position": None})
         item["status"] = status
         item["done_at"] = (item["done_at"] or now) if status == "done" else None
         return dict(item)
+
+    def save_suggested(self, session, user_id, family, steps, alongside):
+        now = datetime.now(UTC).isoformat()
+        for (owner, item_family, _), item in self.rows.items():
+            if (owner, item_family) == (user_id, family):
+                item["position"] = None
+        for resource_id in [*steps, *alongside]:
+            self.rows.setdefault((user_id, family, resource_id), {"resource_id": resource_id, "status": "saved",
+                                                                  "saved_at": now, "done_at": None, "position": None})
+        for index, resource_id in enumerate(steps, start=1):
+            self.rows[(user_id, family, resource_id)]["position"] = index
+        return self.items(session, user_id, family)
 
     def remove(self, session, user_id, family, resource_id):
         self.rows.pop((user_id, family, resource_id), None)
 
     def install(self, test: unittest.TestCase) -> None:
-        for name in ("items", "set_status", "remove"):
+        for name in ("items", "set_status", "save_suggested", "remove"):
             patcher = patch.object(plans, name, getattr(self, name))
             patcher.start()
             test.addCleanup(patcher.stop)
@@ -165,6 +264,25 @@ class PlanApiTests(unittest.TestCase):
             self.assertEqual(404, response.status_code, resource_id)
         self.assertEqual(422, self.client.put("/plan/items/sqlbolt", json={"job_family": "data_analyst",
                                               "status": "archived"}, headers=self.headers).status_code)
+
+    def test_add_a_suggested_plan(self) -> None:
+        self.client.put("/plan/items/sqlbolt", json={"job_family": "data_analyst"}, headers=self.headers)
+        body = {"job_family": "data_analyst", "steps": ["uw-cs-564", "mode-sql-tutorial"], "alongside": []}
+        response = self.client.put("/plan/suggested", json=body, headers=self.headers)
+        self.assertEqual(200, response.status_code, response.text)
+        positions = {i["resource_id"]: i["position"] for i in response.json()["items"]}
+        self.assertEqual({"uw-cs-564": 1, "mode-sql-tutorial": 2, "sqlbolt": None}, positions)
+        self.assertEqual(positions, {i["resource_id"]: i["position"] for i in self.plan()})
+
+    def test_a_suggested_plan_with_an_unknown_resource_saves_nothing(self) -> None:
+        body = {"job_family": "data_analyst", "steps": ["sqlbolt", "neetcode-150"]}
+        self.assertEqual(404, self.client.put("/plan/suggested", json=body, headers=self.headers).status_code)
+        self.assertEqual([], self.plan())
+
+    def test_a_single_save_rejects_a_position(self) -> None:
+        response = self.client.put("/plan/items/sqlbolt", json={"job_family": "data_analyst", "position": 1},
+                                   headers=self.headers)
+        self.assertEqual(422, response.status_code)
 
     def test_plans_are_per_student(self) -> None:
         self.client.put("/plan/items/sqlbolt", json={"job_family": "data_analyst"}, headers=self.headers)

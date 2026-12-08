@@ -29,9 +29,10 @@ class AuditLogMigrationTests(unittest.TestCase):
             getattr(module, direction)()
         return output.getvalue()
 
-    def test_follows_agent_calls_and_is_the_only_head(self) -> None:
+    def test_follows_agent_calls_and_is_on_the_single_head(self) -> None:
         self.assertEqual("9ea89c504d80", self.script.get_revision(REVISION).down_revision)
-        self.assertEqual([REVISION], self.script.get_heads())
+        [head] = self.script.get_heads()
+        self.assertIn(REVISION, [revision.revision for revision in self.script.walk_revisions("base", head)])
 
     def test_creates_audit_log_with_cascade_rls_and_the_view(self) -> None:
         sql = self.render("upgrade")

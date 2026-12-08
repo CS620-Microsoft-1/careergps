@@ -1,17 +1,19 @@
 # Import every model here so Alembic's autogenerate can see it.
 from app.models.agent_call import AgentCall
 from app.models.audit_log import AuditLog
-from app.models.catalog import CatalogCertification, CatalogVersion, SchoolCourse, StudentOrg
+from app.models.catalog import CatalogCertification, CatalogProject, CatalogVersion, SchoolCourse, StudentOrg
 from app.models.destination import Destination
 from app.models.job_posting import IngestRun, JobPosting
 from app.models.job_posting_analysis import (
     JobAnalysisCompensation,
+    JobAnalysisExclusion,
     JobAnalysisCondition,
     JobAnalysisLocation,
     JobAnalysisQualification,
     JobAnalysisResponsibility,
     JobPostingAnalysis,
 )
+from app.models.market_demand import MarketDemandRecord
 from app.models.plan_item import PlanItemRecord
 from app.models.resume import (
     Resume,
@@ -29,6 +31,7 @@ __all__ = [
     "AgentCall",
     "AuditLog",
     "CatalogCertification",
+    "CatalogProject",
     "CatalogVersion",
     "Destination",
     "JobPostingAnalysis",
@@ -37,8 +40,10 @@ __all__ = [
     "JobAnalysisQualification",
     "JobAnalysisCondition",
     "JobAnalysisCompensation",
+    "JobAnalysisExclusion",
     "IngestRun",
     "JobPosting",
+    "MarketDemandRecord",
     "PlanItemRecord",
     "Resume",
     "ResumeAchievement",

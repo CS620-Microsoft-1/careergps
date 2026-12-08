@@ -82,11 +82,12 @@ for image in "$API_IMAGE" "$WEB_IMAGE"; do
 done
 
 # backend/.env -> one secret per key (lowercase, dashes) and an env var that references it.
-# MIGRATION_DATABASE_URL is left out: migrations are run by the database owner, not the app.
+# MIGRATION_DATABASE_URL stays out of the app: only the migration step below uses it.
 # shortcut: secret values pass as CLI arguments on this machine; use `--yaml` if that ever matters.
-SECRETS=() ENV_VARS=() DB_URL=
+SECRETS=() ENV_VARS=() DB_URL= MIGRATION_URL=
 while IFS= read -r -d '' pair; do
   key=${pair%%=*} name=$(echo "${pair%%=*}" | tr '[:upper:]_' '[:lower:]-')
+  [[ $key == MIGRATION_DATABASE_URL ]] && { MIGRATION_URL=${pair#*=}; continue; }
   SECRETS+=("$name=${pair#*=}") ENV_VARS+=("$key=secretref:$name")
   [[ $key == DATABASE_URL ]] && DB_URL=${pair#*=}
 done < <(python3 - "$WEB_URL" <<'PY'
@@ -98,22 +99,25 @@ for line in open("backend/.env"):
         continue
     key, value = line.split("=", 1)
     settings[key.strip()] = value.strip().strip("'\"")
-settings.pop("MIGRATION_DATABASE_URL", None)
 settings["CORS_ORIGINS"] = sys.argv[1]
 sys.stdout.write("".join(f"{k}={v}\0" for k, v in settings.items()))
 PY
 )
 
-echo "==> Checking database migrations"
-# New code must not go live before its tables exist. The database owner applies migrations
-# (alembic upgrade head); this only reads the version, from inside the image being deployed.
-if ! CURRENT=$(DATABASE_URL=$DB_URL docker run --rm --platform linux/amd64 -e DATABASE_URL "$API_IMAGE" alembic current 2>&1) ||
-   [[ $CURRENT != *"(head)"* ]]; then
-  echo "Refusing to deploy: the database is not at this code's latest migration." >&2
-  echo "Ask the database owner to run 'alembic upgrade head', then deploy again. alembic said:" >&2
-  echo "$CURRENT" | tail -3 >&2
+echo "==> Database migrations and market demand"
+# Applied here, from dev, right before the new API starts: nobody migrates the shared database by hand,
+# and new code never goes live before its tables exist. Migrations use the session pooler (port 5432).
+[[ -n $MIGRATION_URL ]] || {
+  echo "Add MIGRATION_DATABASE_URL (Supabase session pooler, port 5432) to backend/.env and BACKEND_ENV." >&2
   exit 1
-fi
+}
+in_image() {
+  DATABASE_URL=$DB_URL MIGRATION_DATABASE_URL=$MIGRATION_URL \
+    docker run --rm --platform linux/amd64 -e DATABASE_URL -e MIGRATION_DATABASE_URL "$API_IMAGE" "$@"
+}
+in_image alembic upgrade head
+# The API scores against the newest market snapshot, so make sure one exists (unchanged: nothing saved).
+in_image python -m scripts.build_demand_snapshot
 
 echo "==> API identity"
 # Express environments (Azure picks that mode itself) reject system-assigned identities, so the API

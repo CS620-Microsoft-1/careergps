@@ -13,6 +13,7 @@ from app.services.skill_gaps.match import summarize_match
 from app.services.skill_gaps.persistence import result_rows
 from app.services.skill_gaps.skill_groups import GROUP_SKILLS
 from app.services.skill_gaps.sources import build_sources
+from app.services.skill_gaps.market import current_market
 
 
 FAMILY = "software_engineer"
@@ -24,7 +25,7 @@ class EntryLevelReportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.catalog = json.loads((ASSET_ROOT / "core_catalog.json").read_text(encoding="utf-8"))
-        cls.market = json.loads((ASSET_ROOT / "market_snapshot.json").read_text(encoding="utf-8"))
+        cls.market = current_market()[0]
         repository = Path(__file__).resolve().parents[2]
         schema = json.loads((repository / "docs/contracts/skill-gap-run-storage.schema.json").read_text(encoding="utf-8"))
         cls.report_validator = Draft202012Validator({"$defs": schema["$defs"], "$ref": "#/$defs/Report"})

@@ -1,10 +1,11 @@
 """Saved resources per student and role, in plan_items.
 
 Each write adds its audit row to the same session, so the change and its record commit together.
+position is set only by save_suggested: the steps of the latest suggested action plan, 1..n.
 """
 import uuid
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -14,7 +15,7 @@ from app.services import audit
 
 def _item(row: PlanItemRecord) -> dict:
     return {"resource_id": row.resource_id, "status": row.status, "saved_at": row.saved_at.isoformat(),
-            "done_at": row.done_at.isoformat() if row.done_at else None}
+            "done_at": row.done_at.isoformat() if row.done_at else None, "position": row.position}
 
 
 def items(session: Session, user_id: uuid.UUID, family: str) -> list[dict]:
@@ -26,7 +27,7 @@ def items(session: Session, user_id: uuid.UUID, family: str) -> list[dict]:
 
 def set_status(session: Session, user_id: uuid.UUID, family: str, resource_id: str, status: str) -> dict:
     """Save a resource, or change its status. saved_at stays from the first save; marking done again
-    keeps the first done_at, and "saved" clears it."""
+    keeps the first done_at, and "saved" clears it. An existing position is kept."""
     statement = insert(PlanItemRecord).values(user_id=user_id, job_family=family, resource_id=resource_id,
                                               status=status, done_at=func.now() if status == "done" else None)
     statement = statement.on_conflict_do_update(
@@ -39,6 +40,26 @@ def set_status(session: Session, user_id: uuid.UUID, family: str, resource_id: s
                  details={"job_family": family, "status": status})
     session.commit()
     return item
+
+
+def save_suggested(session: Session, user_id: uuid.UUID, family: str, steps: list[str],
+                   alongside: list[str]) -> list[dict]:
+    """Add a suggested action plan in one transaction. Its steps get positions 1..n in order; every other
+    item of the role loses its position, so an earlier suggested plan no longer sorts ahead. Items already
+    saved keep their status, so done items stay done."""
+    owned = (PlanItemRecord.user_id == user_id, PlanItemRecord.job_family == family)
+    session.execute(update(PlanItemRecord).where(*owned, PlanItemRecord.position.is_not(None)).values(position=None))
+    session.execute(insert(PlanItemRecord)
+                    .values([{"user_id": user_id, "job_family": family, "resource_id": resource_id}
+                             for resource_id in [*steps, *alongside]])
+                    .on_conflict_do_nothing(index_elements=["user_id", "job_family", "resource_id"]))
+    order = {resource_id: index for index, resource_id in enumerate(steps, start=1)}
+    session.execute(update(PlanItemRecord).where(*owned, PlanItemRecord.resource_id.in_(steps))
+                    .values(position=case(order, value=PlanItemRecord.resource_id)))
+    audit.record(session, "plan.suggested_saved", user_id=user_id,
+                 details={"job_family": family, "steps": len(steps), "alongside": len(alongside)})
+    session.commit()
+    return items(session, user_id, family)
 
 
 def remove(session: Session, user_id: uuid.UUID, family: str, resource_id: str) -> None:
