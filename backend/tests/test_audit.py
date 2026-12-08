@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 from app.core.config import BACKEND_ROOT
 from app.models.audit_log import AuditLog
-from app.services import accounts, agent_calls, audit, job_analysis_results, plans, student_courses
+from app.services import accounts, agent_calls, audit, job_analysis_results, plans, saved_plans, student_courses
 from app.services.postings import ingest
 from app.services.skill_gaps import run_store
 from scripts import backfill_resume_children, build_demand_snapshot, seed_catalog
@@ -86,6 +86,64 @@ class PlanTests(unittest.TestCase):
                          (session.add.call_args.args[0].action, session.add.call_args.args[0].details))
 
 
+class SavedPlanRecordTests(unittest.TestCase):
+    """The real saved_plans functions, with a mock session."""
+
+    PLAN_ID = uuid.UUID("22222222-2222-2222-2222-222222222222")
+
+    def record(self, archived_at=None):
+        return SimpleNamespace(id=self.PLAN_ID, job_family="data_analyst", title="SQL first", summary="",
+                               mode="full", skill_ids=["sql"], source="agent", skill_gap_run_id=uuid.uuid4(),
+                               steps=[{"resource_id": "sqlbolt", "skill_ids": ["sql"], "reason": ""}],
+                               alongside=[{"resource_id": "club", "skill_ids": ["sql"], "reason": ""}],
+                               saved_at=datetime.now(UTC), archived_at=archived_at)
+
+    @staticmethod
+    def added(session) -> list[AuditLog]:
+        return [call.args[0] for call in session.add.call_args_list]
+
+    def test_saving_records_one_row_with_counts_not_content(self) -> None:
+        session = MagicMock()
+        session.execute.return_value.scalar_one.return_value = self.record()
+        saved_plans.create(session, USER, {"job_family": "data_analyst", "title": "SQL first", "summary": "",
+                                           "mode": "full", "skill_ids": ["sql"], "source": "agent",
+                                           "skill_gap_run_id": str(uuid.uuid4()),
+                                           "steps": [{"resource_id": "sqlbolt", "skill_ids": ["sql"], "reason": "x"}],
+                                           "alongside": []})
+        [row] = self.added(session)
+        self.assertEqual(("plan.saved", "saved_plan", str(self.PLAN_ID)), (row.action, row.target_type, row.target_id))
+        self.assertEqual({"job_family": "data_analyst", "mode": "full", "source": "agent", "steps": 1, "alongside": 0},
+                         row.details)
+        session.commit.assert_called_once_with()
+
+    def test_archiving_records_only_a_change(self) -> None:
+        session = MagicMock()
+        session.scalars.return_value.one_or_none.return_value = self.record(archived_at=datetime.now(UTC))
+        saved_plans.set_archived(session, USER, self.PLAN_ID, True)  # already archived
+        session.add.assert_not_called()
+        session.commit.assert_not_called()
+        session.execute.return_value.scalar_one.return_value = self.record()
+        saved_plans.set_archived(session, USER, self.PLAN_ID, False)
+        self.assertEqual(["plan.unarchived"], [row.action for row in self.added(session)])
+
+    def test_follow_records_the_counts_it_applied(self) -> None:
+        session = MagicMock()
+        session.scalars.return_value.one_or_none.return_value = self.record()
+        saved_plans.follow(session, USER, self.PLAN_ID, {"sqlbolt"})  # the club left the catalog
+        [row] = self.added(session)
+        self.assertEqual(("plan.followed", {"job_family": "data_analyst", "steps": 1, "alongside": 0}),
+                         (row.action, row.details))
+
+    def test_delete_records_only_when_a_row_was_removed(self) -> None:
+        session = MagicMock()
+        session.execute.return_value.scalar_one_or_none.return_value = None
+        self.assertFalse(saved_plans.remove(session, USER, self.PLAN_ID))
+        session.add.assert_not_called()
+        session.execute.return_value.scalar_one_or_none.return_value = "data_analyst"
+        self.assertTrue(saved_plans.remove(session, USER, self.PLAN_ID))
+        self.assertEqual(["plan.deleted"], [row.action for row in self.added(session)])
+
+
 class AccountServiceTests(unittest.TestCase):
     """The real AccountService methods, with a mock session: each adds its audit row before committing."""
 
@@ -130,6 +188,7 @@ RECORDING = {
     accounts.AccountService.add_resume, accounts.AccountService.use_resume, accounts.AccountService.sync_email,
     student_courses.mark_taken, student_courses.unmark_taken,
     plans.set_status, plans.save_suggested, plans.remove,
+    saved_plans.create, saved_plans.set_archived, saved_plans.follow, saved_plans.remove,
     run_store.DbRunStore.create, run_store.DbRunStore.complete,
     ingest.ingest, seed_catalog.seed, backfill_resume_children.backfill,
     job_analysis_results.record_run, build_demand_snapshot.save,
@@ -161,7 +220,8 @@ class CoverageTests(unittest.TestCase):
         """A new method that commits must record (and be added to RECORDING) or say why not."""
         listed = {method.__qualname__ for method in RECORDING} | set(NOT_RECORDING)
         files = [BACKEND_ROOT / "app/services/accounts.py", BACKEND_ROOT / "app/services/student_courses.py",
-                 BACKEND_ROOT / "app/services/plans.py", BACKEND_ROOT / "app/services/skill_gaps/run_store.py",
+                 BACKEND_ROOT / "app/services/plans.py", BACKEND_ROOT / "app/services/saved_plans.py",
+                 BACKEND_ROOT / "app/services/skill_gaps/run_store.py",
                  BACKEND_ROOT / "app/services/postings/ingest.py", BACKEND_ROOT / "app/services/agent_calls.py",
                  BACKEND_ROOT / "app/services/audit.py", BACKEND_ROOT / "app/services/run_cache.py",
                  BACKEND_ROOT / "app/services/job_analysis_results.py", *sorted((BACKEND_ROOT / "scripts").glob("*.py"))]
@@ -174,7 +234,7 @@ class CoverageTests(unittest.TestCase):
 
     def test_writes_in_other_services_are_known(self) -> None:
         """Services not checked above must not commit, except the local job analysis store (SQLite)."""
-        checked = {"accounts.py", "student_courses.py", "plans.py", "run_store.py", "ingest.py", "agent_calls.py",
+        checked = {"accounts.py", "student_courses.py", "plans.py", "saved_plans.py", "run_store.py", "ingest.py", "agent_calls.py",
                    "audit.py", "local_job_analysis_store.py", "job_analysis_results.py", "run_cache.py"}
         committing = [str(path.relative_to(BACKEND_ROOT)) for path in (BACKEND_ROOT / "app").rglob("*.py")
                       if path.name not in checked and re.search(r"\.commit\(\)|session\.begin\(\)",
