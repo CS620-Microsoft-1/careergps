@@ -67,6 +67,12 @@ RLS is enabled on `public.users`, but the initial migration does not create user
 | DB-030 | Insert a result whose `user_id` or `job_family` differs from its run's | Rejected by `fk_skill_gap_results_run` | PASS (2026-11-13) |
 | DB-031 | Delete a résumé that has a Skill Gap run | The run, its branches and its results are deleted (cascade) | PASS (2026-11-13) |
 | DB-032 | Run one Skill Gap analysis through the app, then query its rows | 1 completed `skill_gap_runs` row with `report` and `match_score`; 3 `skill_gap_run_branches` rows with raw answers and tokens; one `skill_gap_results` row per core skill, with evidence for practice and knowledge skills | PASS (2026-11-13) |
+| DB-033 | Alembic after applying `7d3e9a1c5b28` (saved action plans) | `alembic current` shows `7d3e9a1c5b28 (head)`; `alembic check` reports no new operations | NOT RUN — not applied yet |
+| DB-034 | Inspect RLS on `saved_plans` | RLS is enabled | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
+| DB-035 | Insert a `saved_plans` row with an unknown mode, source or role, a blank or 201-character title, no gaps, no steps, or `steps`/`alongside` that isn't a JSON array | Rejected by the `ck_saved_plans_*` constraints | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
+| DB-036 | Save a plan whose second step breaks a `plan_items` constraint | The whole save rolls back: no `saved_plans` row, no `plan_items` rows, no audit row | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
+| DB-037 | Delete a test user that has saved plans | Their `saved_plans` rows are deleted (cascade) | NOT RUN on the shared DB — PASS on a throwaway Postgres 17 (2026-12-08) |
+| DB-038 | Save a plan through the app, mark one of its steps done, then query | 1 `saved_plans` row with the plan's title, steps and reasons; its resources in `plan_items` with positions 1..N; `GET /plan/saved` shows the step counted as done | NOT RUN — after the migration is applied |
 
 ## Baseline automation
 
@@ -230,3 +236,9 @@ When a database-related PR changes the schema or security model:
 - One Software Engineer analysis started from the app (3 Foundry calls, model `gpt-6-luna`, medium reasoning) completed in 51 s. Supabase then held 1 run (`completed`, storage v3, `match_score` 0.338, 22 scored / 0 unscored), 3 branch rows (each 1 model call, raw answer, input hash, tokens, validation `passed`) and 22 result rows (all ranked; 12 practice, 6 knowledge, 4 absent; 38 quotes; no practice or knowledge skill without evidence). State, gap and grade matched the stored report for every skill.
 - After restarting the API, reloading the page served the same run from the database (`GET /skill-gaps/runs/latest` 200) without starting a new analysis; still 1 run, 3 branches, 22 results.
 - Only ids, counts, statuses and timings were read; no résumé content was printed. The run is the tester's own account and stays as history.
+
+### 2026-12-08 — Saved action plans (schema only)
+
+- Branch `feat/saved-action-plans` from `dev` (`196d086`); migration `7d3e9a1c5b28` revises `5c2e8f1a9d47` and creates `saved_plans` with RLS enabled. The offline SQL (`alembic upgrade 5c2e8f1a9d47:7d3e9a1c5b28 --sql`) matches the model's DDL.
+- `tests/test_plans_postgres.py` passed 13/13 (7 new) on a throwaway `postgres:17` container with every migration applied: the snapshot and its `plan_items` merge commit or roll back together (DB-036), newest-first listing, archive keeping the first `archived_at`, follow restoring the order with done items kept, delete keeping the resources, every `ck_saved_plans_*` rejection (DB-035), RLS on (DB-034) and cascade on user delete (DB-037). Only synthetic rows were used; the container was removed afterwards.
+- Not applied to the shared database; DB-033 and DB-038 stay NOT RUN until the database owner applies it after merge.

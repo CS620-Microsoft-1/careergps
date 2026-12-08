@@ -370,7 +370,7 @@ student can retry:
 2. Delete the Supabase Auth user through the Admin API with `SUPABASE_SERVICE_ROLE_KEY`. If this fails,
    nothing has changed (**502**). A 404 counts as done: the user is already gone.
 3. The database cascades from `auth.users`: `users`, résumés and their child rows, destinations,
-   taken courses, plan items, skill-gap runs and results, and `audit_log` rows. `agent_calls` rows stay
+   taken courses, plan items, saved plans, skill-gap runs and results, and `audit_log` rows. `agent_calls` rows stay
    with `user_id` set to null (they only count latency and cost).
 4. Cancel the account's queued or running skill-gap runs in this process. Each one stops at its next
    checkpoint and writes nothing more.
@@ -1193,10 +1193,12 @@ Each item has a mentor-voice `reason`, or `""` when there is none (rule plan, fi
 then shows only the skills it closes. `covered_skill_ids`, `project_hours` and `uncovered_skill_ids`
 are computed in Python, never by the Agent.
 
-**Saving it.** "Add all" calls `PUT /plan/suggested` (`job_family`, `steps`, `alongside`) once: in one
-transaction, every saved item of the role loses its `plan_items.position` (migration `87997d3ab0f7`), new
-ids are saved, and `steps` get positions 1..N. Done items stay done. Any id not in the student's resources → 404 and nothing is saved.
+**Saving it.** "Save plan" calls `POST /plan/saved` (see [Saved action plans](#saved-action-plans)): in
+one transaction it keeps the plan as a snapshot and adds its resources to `plan_items`. Every saved item of
+the role loses its `plan_items.position` (migration `87997d3ab0f7`), new ids are saved, and `steps` get
+positions 1..N. Done items stay done. Any id not in the student's resources → 404 and nothing is saved.
 `PUT /plan/items/{id}` (one card) never sets a position, so a single step slots in by gap.
+`PUT /plan/suggested` does the same merge without a snapshot; the app no longer calls it.
 
 **Flow** (`services/action_plans/`):
 
@@ -1239,6 +1241,32 @@ gaps → candidates.py (shortlists) → agent.py (action-plan-agent) → validat
    ```
    It prints the plan, counts per type, what the checks dropped or filled, and text-rule warnings.
    Fills or warnings mean the prompt needs work.
+
+### Saved action plans
+
+A student can save a suggested plan as a named snapshot and keep several per role, in `saved_plans`
+(migration `7d3e9a1c5b28`, `app/services/saved_plans.py`, routes in `app/api/routes/saved_plans.py`).
+A row keeps what the suggestion had: title, summary, `mode` (`full`/`selected`), the gaps it was built
+for (`skill_ids`), `source` (`agent`/`rules`), the Skill Gap run id, and `steps`/`alongside` as JSONB
+lists of `{resource_id, skill_ids, reason}` in order. A snapshot never changes after it is saved.
+
+| Endpoint | Does |
+| --- | --- |
+| `POST /plan/saved` | Save a plan and add its resources to `plan_items` (`plans.apply_order`), in one transaction. 201 with the card and the updated plan; 404 for a resource not in the student's catalog; 422 if an item closes a gap the plan wasn't built for |
+| `GET /plan/saved?job_family=` | The role's plans, newest first, archived ones included |
+| `GET /plan/saved/{id}` | One plan with each step's resource card (`null` if it left the catalog) and done state |
+| `PATCH /plan/saved/{id}` | `{"archived": true/false}`; archiving again keeps the first `archived_at` |
+| `POST /plan/saved/{id}/follow` | Make this plan's step order the current one again; 409 if none of its steps is left |
+| `DELETE /plan/saved/{id}` | Delete the snapshot only; its resources and their done state stay |
+
+- **Status and progress are computed, never stored.** Done state belongs to the resource
+  (`plan_items.status`), so finishing a course counts in every plan that has it. `total` counts the plan's
+  steps and alongside items still in the student's catalog; `done` those marked done; `percent` is rounded.
+  Status: `not_started` (0 done), `in_progress`, `completed` (all done). Archiving is separate (`archived_at`).
+- Another student's plan id is a 404. `skill_gap_run_id` is provenance only, not a foreign key: runs go
+  with their résumé, and a saved plan outlives a new upload. Deleting the account deletes its saved plans.
+- The browser sends the suggestion it shows (`savedPlanBody` in `frontend/lib/api/saved-plans.ts`); it is
+  the student's own copy, so it is checked for shape and the catalog, not built again.
 
 ## Agent call metrics
 
@@ -1306,7 +1334,8 @@ What is recorded:
 | `account.created`, `account.updated` (field names), `account.email_synced` | `AccountService` |
 | `resume.added`, `destination.resume_selected` | `AccountService.add_resume` / `use_resume` |
 | `course.marked_taken` (only when new), `course.unmarked_taken` | `student_courses` |
-| `plan.item_saved`, `plan.item_removed` (only when a row was removed) | `services/plans.py` |
+| `plan.item_saved`, `plan.item_removed` (only when a row was removed), `plan.suggested_saved` (counts) | `services/plans.py` |
+| `plan.saved` (mode, source, counts), `plan.archived` / `plan.unarchived` (only on a change), `plan.followed`, `plan.deleted` (only when a row was removed) | `services/saved_plans.py` |
 | `skill_gap.run_created`, `skill_gap.run_completed` | `DbRunStore` |
 | `catalog.seeded` (counts per table) | `scripts/seed_catalog.py` |
 | `resume.children_rebuilt` (row counts) | `scripts/backfill_resume_children.py` |
