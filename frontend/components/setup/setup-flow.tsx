@@ -304,7 +304,7 @@ function Steps({ addRole, graduationYears }: { addRole: boolean; graduationYears
         )}
         {analysis && classification && !file && (
           <p className="mt-6 text-center text-muted-foreground">
-            Or <button type="button" className="font-bold text-foreground underline" onClick={() => goToStep(1)}>go back to {analysis.filename}</button>
+            Or <button type="button" className="font-bold text-foreground link-inline" onClick={() => goToStep(1)}>go back to {analysis.filename}</button>
           </p>
         )}
         <div className="mt-10 grid justify-items-center gap-3">
@@ -336,7 +336,7 @@ function ChoiceCard({ icon: Icon, title, detail, disabled = false, onClick }: {
 }) {
   return (
     <button type="button" disabled={disabled} onClick={onClick}
-      className="flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4 text-left pressable hover:bg-background enabled:motion-safe:active:scale-[0.98] disabled:opacity-60">
+      className="flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4 text-left pressable enabled:hover:border-line-strong enabled:hover:bg-card-hover enabled:motion-safe:active:scale-[0.98] disabled:opacity-60">
       <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full bg-accent"><Icon className="size-5" /></span>
       <span className="min-w-0 flex-1">
         <span className="block text-title">{title}</span>
@@ -354,7 +354,7 @@ function Dropzone({ onFile }: { onFile: (file: File | undefined) => void }) {
       onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)}
       onDrop={(event) => { event.preventDefault(); setDragging(false); onFile(event.dataTransfer.files[0]); }}
-      className={cn("mt-10 grid cursor-pointer justify-items-center gap-2 rounded-2xl border border-dashed border-line-strong bg-card px-6 py-12 text-center transition-colors hover:bg-background has-focus-visible:ring-3 has-focus-visible:ring-ring/30",
+      className={cn("mt-10 grid cursor-pointer justify-items-center gap-2 rounded-2xl border border-dashed border-line-strong bg-card px-6 py-12 text-center pressable hover:border-foreground hover:bg-card-hover has-focus-visible:ring-3 has-focus-visible:ring-ring/30",
         dragging && "bg-accent/30")}>
       <span aria-hidden className="mb-2 grid size-16 place-items-center rounded-full bg-accent"><Upload className="size-6" /></span>
       <span className="text-title">Drop your résumé here</span>
@@ -407,8 +407,8 @@ function RoleStep({ goal, onChange, error, explored = [], title = "Choose a targ
           const added = explored.includes(key);
           return (
             <button key={key} type="button" role="radio" aria-checked={selected} disabled={added} onClick={() => onChange({ ...goal, family: key })}
-              className={cn("flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4 text-left pressable hover:bg-background enabled:motion-safe:active:scale-[0.98] disabled:opacity-60 disabled:hover:bg-card",
-                selected && "border-2 border-foreground px-[1.1875rem] py-[0.9375rem]")}>
+              className={cn("flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4 text-left pressable hover:border-line-strong hover:bg-card-hover enabled:motion-safe:active:scale-[0.98] disabled:opacity-60 disabled:hover:border-border disabled:hover:bg-card",
+                selected && "border-2 border-foreground hover:border-foreground px-[1.1875rem] py-[0.9375rem]")}>
               <span aria-hidden className={cn("grid size-5 shrink-0 place-items-center rounded-full border-2", selected ? "border-foreground" : "border-line-strong")}>
                 {selected && <span className="size-2.5 rounded-full bg-foreground" />}
               </span>
@@ -432,7 +432,7 @@ function RoleStep({ goal, onChange, error, explored = [], title = "Choose a targ
           <div role="radiogroup" aria-labelledby="level-label" className="mt-2 flex rounded-full bg-sunken p-1">
             {EXPERIENCE_LEVELS.map((level) => (
               <button key={level} type="button" role="radio" aria-checked={goal.level === level} onClick={() => onChange({ ...goal, level })}
-                className={cn("h-10 flex-1 rounded-full font-bold text-muted-foreground", goal.level === level && "bg-card text-foreground shadow-card")}>
+                className={cn("h-10 flex-1 rounded-full font-bold text-muted-foreground transition-colors hover:text-foreground", goal.level === level && "bg-card text-foreground shadow-card")}>
                 {level}
               </button>
             ))}

@@ -334,7 +334,7 @@ export function ResumeReview({
             <li key={index} className="inline-flex items-center gap-1 rounded-full bg-sunken py-1.5 pr-2 pl-3.5 font-semibold">
               {skill}
               <button type="button" aria-label={`Remove ${skill}`} onClick={() => removeStringItem("technical_skills", index)}
-                className="grid size-6 place-items-center rounded-full text-muted-foreground hover:bg-card hover:text-foreground">
+                className="grid size-6 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-card hover:text-foreground">
                 <X aria-hidden className="size-3.5" />
               </button>
             </li>
@@ -367,7 +367,7 @@ export function ResumeReview({
 
       {(more.length > 0 || missing.length > 0) && (
         <details className="rounded-2xl border border-border bg-card p-6 shadow-card sm:px-8">
-          <summary className="cursor-pointer text-title">More from your résumé</summary>
+          <summary className="cursor-pointer text-title underline-offset-4 hover:underline">More from your résumé</summary>
           <div className="mt-5 grid gap-6">
             {more.map((section) => isStringSection(section) ? (
               <StringListSection key={section} label={STRING_SECTIONS[section]} values={classification[section]}
@@ -386,7 +386,7 @@ export function ResumeReview({
               </div>
             )}
             <details className="rounded-lg bg-sunken p-4">
-              <summary className="cursor-pointer text-sm font-bold">
+              <summary className="cursor-pointer text-sm font-bold underline-offset-4 hover:underline">
                 The text we read ({result.extraction.characters.toLocaleString()} characters
                 {result.extraction.ocr_pages.length > 0 && `, OCR on page ${result.extraction.ocr_pages.join(", ")}`})
               </summary>

@@ -71,8 +71,8 @@ export function RevealPercent({ value }: { value: number }) {
 
 /**
  * Progress ring with the match percent in the middle. value is 0–1, or null while unknown.
- * reveal draws the arc and counts up on mount: only for the first result, as the ring is on pages
- * students revisit.
+ * reveal draws the arc and counts up on mount, each time the page shows (Home, Gaps, Plan and the
+ * first result).
  */
 export function MatchRing({ value, size = 160, stroke = 14, label = "match", reveal = false, className }: {
   value: number | null; size?: number; stroke?: number; label?: string | null; reveal?: boolean; className?: string;

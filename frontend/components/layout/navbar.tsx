@@ -68,7 +68,7 @@ function RouteSwitcher() {
     <DropdownMenu>
       <DropdownMenuTrigger disabled={locked}
         aria-label={`Current destination: ${ROLE_NAMES[family]}, ${snapshot.filename}. Switch destination`}
-        className="inline-flex h-10 max-w-full min-w-0 items-center gap-2 rounded-full border border-border bg-card pr-3 pl-3.5 text-left outline-none hover:bg-background focus-visible:ring-3 focus-visible:ring-ring/30 disabled:opacity-60">
+        className="inline-flex h-10 max-w-full min-w-0 items-center gap-2 rounded-full border border-border bg-card pr-3 pl-3.5 text-left outline-none pressable enabled:hover:border-line-strong enabled:hover:bg-card-hover focus-visible:ring-3 focus-visible:ring-ring/30 disabled:opacity-60">
         <span className="font-bold whitespace-nowrap">{ROLE_NAMES[family]}</span>
         <span className="hidden max-w-40 min-w-0 truncate text-sm text-muted-foreground sm:inline lg:max-w-28 xl:max-w-40">· {snapshot.filename}</span>
         <ChevronDown aria-hidden className="size-4.5 shrink-0" />

@@ -40,6 +40,11 @@ import {
 import { cn } from "@/lib/utils";
 import type { CoreSkillGapReport, CoreSkillResult, SkillGapRun } from "@/types/api";
 
+/** The Action plan's stagger, so the pages enter alike. */
+const REVEAL_STAGGER_MS = 70;
+/** A stagger delay, applied only when motion is allowed (see the motion-safe:[animation-delay] classes). */
+const delay = (ms: number) => ({ "--delay": `${ms}ms` }) as React.CSSProperties;
+
 export function GapsView() {
   const { family, run, snapshot } = useSkillGapAnalysis();
   const { state: { open: copilotOpen } } = useCopilot();
@@ -61,7 +66,7 @@ export function GapsView() {
       title={gaps.length === 1 ? "1 gap to close" : `${gaps.length} gaps to close`}
       description="Ranked by how often employers ask for them and how little your résumé shows. Close one and your match goes up."
       aside={<div className="flex items-center gap-4 rounded-2xl border border-border bg-card px-5 py-4 shadow-card">
-        <MatchRing value={run.match?.score ?? null} size={72} stroke={8} label={null} />
+        <MatchRing value={run.match?.score ?? null} size={72} stroke={8} label={null} reveal />
         <div>
           <p className="font-bold">{run.match ? `${percent(run.match.score)} match` : "Match not available"}</p>
           <p className="text-sm text-muted-foreground">{strengths.length} strengths · {review.length} to review</p>
@@ -71,7 +76,7 @@ export function GapsView() {
 
     <div className={cn("grid items-start gap-6", copilotOpen ? "@min-[56rem]:grid-cols-[minmax(0,1fr)_19rem]" : "lg:grid-cols-[minmax(0,1fr)_19rem]")}>
       <div className="grid gap-5">
-        {gaps.length === 0 && <div className="rounded-2xl bg-success-soft p-6">
+        {gaps.length === 0 && <div className="entrance-settle rounded-2xl bg-success-soft p-6">
           <h2 className="text-title">No gaps left for {role.toLowerCase()}</h2>
           <p className="mt-1">Every skill postings ask for shows strong evidence in your résumé.</p>
         </div>}
@@ -83,9 +88,10 @@ export function GapsView() {
         <section aria-labelledby="strengths" className="rounded-2xl border border-border bg-card p-6 shadow-card">
           <h2 id="strengths" className="text-title">Already strengths</h2>
           {strengths.length ? <ul className="mt-3 flex flex-wrap gap-2">
-            {strengths.map((skill) => <li key={skill.skill_id}><Badge variant="success">{skillLabel(skill.skill_id)}</Badge></li>)}
+            {strengths.map((skill, index) => <li key={skill.skill_id} style={delay(150 + Math.min(index, 8) * 60)}
+              className="entrance-pop motion-safe:[animation-delay:var(--delay)]"><Badge variant="success">{skillLabel(skill.skill_id)}</Badge></li>)}
           </ul> : <p className="mt-2 text-sm text-muted-foreground">None yet. Skills move here once your résumé shows strong evidence.</p>}
-          <p className="mt-4 text-sm text-muted-foreground">From {snapshot.filename}. <Link href="/profile" className="font-bold text-foreground underline">See it in Profile</Link></p>
+          <p className="mt-4 text-sm text-muted-foreground">From {snapshot.filename}. <Link href="/profile" className="font-bold text-foreground link-inline">See it in Profile</Link></p>
         </section>
         {review.length > 0 && <section aria-labelledby="review" className="rounded-2xl bg-warning-soft p-6">
           <h2 id="review" className="text-title">Needs your review</h2>
@@ -93,7 +99,7 @@ export function GapsView() {
           <ul className="mt-3 grid gap-3">
             {review.map((skill) => <li key={skill.skill_id}>
               <details className="details-smooth">
-                <summary className="cursor-pointer font-bold">{skillLabel(skill.skill_id)}</summary>
+                <summary className="cursor-pointer font-bold underline-offset-4 hover:underline">{skillLabel(skill.skill_id)}</summary>
                 <div className="mt-3 rounded-lg bg-card p-3"><SkillEvidence skill={skill} report={report} /></div>
               </details>
             </li>)}
@@ -120,7 +126,9 @@ function GapCard({ gap, rank, report, defaultOpen, copilotOpen }: {
   const name = skillLabel(gap.skill_id);
   const panel = `gap-panel-${gap.skill_id}`;
   return (
-    <section aria-labelledby={`gap-${gap.skill_id}`} className={cn("rounded-2xl border border-border bg-card p-6 shadow-card sm:p-8", copilotOpen && "@container/gap")}>
+    // Capped so a long list doesn't keep the last cards waiting.
+    <section aria-labelledby={`gap-${gap.skill_id}`} style={delay(Math.min(rank - 1, 5) * REVEAL_STAGGER_MS)}
+      className={cn("entrance-rise motion-safe:[animation-delay:var(--delay)] rounded-2xl border border-border bg-card p-6 shadow-card sm:p-8", copilotOpen && "@container/gap")}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <h2 id={`gap-${gap.skill_id}`} className="flex min-w-0 flex-1 basis-56 items-baseline gap-3 text-section">
           <span className="font-mono text-sm font-normal text-muted-foreground">{String(rank).padStart(2, "0")}</span>{name}
@@ -153,12 +161,12 @@ function GapCard({ gap, rank, report, defaultOpen, copilotOpen }: {
             </div>)}
           </div>}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <Link href={`/resources?gap=${gap.skill_id}`} className="inline-flex items-center gap-1 font-bold hover:underline">
+          <Link href={`/resources?gap=${gap.skill_id}`} className="inline-flex items-center gap-1 font-bold underline-offset-4 hover:underline">
             Browse all {ways.length} resources for this skill<ChevronRight aria-hidden className="size-4" />
           </Link>
         </div>
         <details className="details-smooth group mt-4 border-t border-border pt-4">
-          <summary className="flex cursor-pointer list-none items-center gap-1 text-sm font-bold [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center gap-1 text-sm font-bold underline-offset-4 hover:underline [&::-webkit-details-marker]:hidden">
             Why this rating<ChevronDown aria-hidden className="size-4 transition-transform group-open:rotate-180" />
           </summary>
           <div className="mt-4"><SkillEvidence skill={gap} report={report} /></div>
@@ -166,7 +174,7 @@ function GapCard({ gap, rank, report, defaultOpen, copilotOpen }: {
       </div></div>
       <div className="collapse-panel" data-open={!open} inert={open}><div>
         <button type="button" aria-expanded={false} aria-controls={panel} onClick={() => setOpen(true)}
-          className="mt-4 inline-flex items-center gap-1 text-sm font-bold hover:underline">
+          className="mt-4 inline-flex items-center gap-1 text-sm font-bold underline-offset-4 hover:underline">
           Show {ways.length} ways to close it<ChevronDown aria-hidden className="size-4" />
         </button>
       </div></div>

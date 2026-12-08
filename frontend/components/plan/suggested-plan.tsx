@@ -239,7 +239,7 @@ function SkillsHighlight({ plan, uncovered, gapOrder, chosen = false }: {
         </ul>
         {others > 0 && <p className="mt-3 text-sm text-muted-foreground">
           This plan focuses on your {plural(skills.length, "biggest gap")}. The other {others} {others === 1 ? "is" : "are"} on
-          the <Link href="/gaps" className="font-bold text-foreground underline underline-offset-4">Gaps page</Link>.
+          the <Link href="/gaps" className="font-bold text-foreground link-inline">Gaps page</Link>.
         </p>}
       </div>
     </div>

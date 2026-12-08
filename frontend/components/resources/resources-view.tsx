@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import NumberFlow from "@number-flow/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { BookmarkCheck, Check, ChevronDown, ChevronRight, ExternalLink, Layers, LoaderCircle } from "lucide-react";
 
 import {
@@ -51,6 +52,14 @@ export function ResourcesView() {
   // top six goes at the end.
   const topGaps = gaps.slice(0, 6);
   const gapOptions = gap && !topGaps.includes(gap) ? [...topGaps, gap] : topGaps;
+  // The cards fade in after a filter change, not on the first load.
+  const filterKey = `${gap}|${type}`;
+  const [seenFilter, setSeenFilter] = useState(filterKey);
+  const [filtered, setFiltered] = useState(false);
+  if (filterKey !== seenFilter) {
+    setSeenFilter(filterKey);
+    setFiltered(true);
+  }
   const setGap = (value: string | null) => {
     const next = new URLSearchParams(params);
     if (value) next.set("gap", value); else next.delete("gap");
@@ -77,7 +86,7 @@ export function ResourcesView() {
     {!loaded || plan.status === "loading" ? <p role="status" className="flex items-center gap-2 text-muted-foreground"><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />Loading resources…</p>
       // No snapshot because the profile couldn't be loaded, not because there's no résumé.
       : !snapshot && error ? <p role="alert" className="rounded-2xl bg-danger-soft p-6">{error}</p>
-      : !snapshot ? <p className="rounded-2xl border border-border bg-card p-6">Upload your résumé first, then we’ll match resources to your gaps. <Link href="/onboarding" className="font-bold underline">Upload résumé</Link></p>
+      : !snapshot ? <p className="rounded-2xl border border-border bg-card p-6">Upload your résumé first, then we’ll match resources to your gaps. <Link href="/onboarding" className="font-bold link-inline">Upload résumé</Link></p>
       : plan.status === "error" ? <p role="alert" className="rounded-2xl bg-danger-soft p-6">{plan.error}</p>
       : <>
         {gap && <div className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl bg-sunken px-5 py-3.5">
@@ -144,10 +153,8 @@ export function ResourcesView() {
                       <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />Picking your top {TOP_PICKS} {plural}…
                     </p>
                   )}
-                  {shown.length > 0 && <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {shown.map((resource) => <ResourceCard key={resource.id}
-                      resource={resource} gaps={gaps} recommended={picks.has(resource.id)} onTaken={setJustTaken} />)}
-                  </div>}
+                  {shown.length > 0 && <CardGrid key={filterKey} className={cn(filtered && "entrance-fade")}
+                    resources={shown} gaps={gaps} picks={picks} onTaken={setJustTaken} />}
                   {split && split.more.length > 0 && <MoreResources label={`More ${plural}`}
                     resources={split.more} gaps={gaps} picks={picks} onTaken={setJustTaken} />}
                 </section>
@@ -201,7 +208,7 @@ function FilterGroup<K extends string | null>({ title, options, value, onChange 
       <div className="grid gap-1">
         {options.map((option) => (
           <button key={option.key ?? "all"} type="button" aria-pressed={option.key === value} onClick={() => onChange(option.key)}
-            className={cn("flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left pressable hover:bg-background motion-safe:active:scale-[0.98]",
+            className={cn("flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left pressable hover:bg-sunken motion-safe:active:scale-[0.98]",
               option.key === value && "bg-accent font-bold hover:bg-accent")}>
             <span>{option.label}</span><span className="font-mono text-sm">{option.count}</span>
           </button>
@@ -215,21 +222,41 @@ function FilterGroup<K extends string | null>({ title, options, value, onChange 
 function MoreResources({ label, resources, gaps, picks, onTaken }: {
   label: string; resources: Resource[]; gaps: string[]; picks: ReadonlySet<string>; onTaken: (resource: Resource) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  // Built on the first click, before the panel opens, and kept so it can collapse smoothly.
+  const [built, setBuilt] = useState(false);
   return (
-    <details className="group mt-4 rounded-2xl border border-border bg-card shadow-card"
-      onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-5 py-4 font-bold hover:bg-background [&::-webkit-details-marker]:hidden">
+    <details className="details-smooth group mt-4 rounded-2xl border border-border bg-card shadow-card"
+      onToggle={(event) => { if (event.currentTarget.open) setBuilt(true); }}>
+      <summary onClick={() => setBuilt(true)} className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-5 py-4 font-bold pressable hover:bg-sunken [&::-webkit-details-marker]:hidden">
         <span>{label} <span className="ml-1 font-mono text-sm font-normal text-muted-foreground">{resources.length}</span></span>
         <ChevronDown aria-hidden className="size-4.5 transition-transform group-open:rotate-180" />
       </summary>
-      {open && (
-        <div className="grid gap-4 border-t border-border p-4 sm:grid-cols-2 xl:grid-cols-3">
-          {resources.map((resource) => <ResourceCard key={resource.id}
-            resource={resource} gaps={gaps} recommended={picks.has(resource.id)} onTaken={onTaken} />)}
-        </div>
-      )}
+      {built && <CardGrid className="border-t border-border p-4" resources={resources} gaps={gaps} picks={picks} onTaken={onTaken} />}
     </details>
+  );
+}
+
+/** The Action plan's step move: cards slide into place when one is marked taken or shown again. */
+const CARD_MOVE = { duration: 0.28, ease: [0.77, 0, 0.175, 1] } as const;
+const CARD_OUT = { opacity: 0, scale: 0.97, transition: { duration: 0.16, ease: [0.23, 1, 0.32, 1] } } as const;
+
+function CardGrid({ resources, gaps, picks, onTaken, className }: {
+  resources: Resource[]; gaps: string[]; picks: ReadonlySet<string>; onTaken: (resource: Resource) => void; className?: string;
+}) {
+  return (
+    <MotionConfig reducedMotion="user" transition={CARD_MOVE}>
+      {/* relative: popLayout positions a leaving card against the grid. */}
+      <div className={cn("relative grid gap-4 sm:grid-cols-2 xl:grid-cols-3", className)}>
+        <AnimatePresence mode="popLayout" initial={false}>
+          {resources.map((resource) => (
+            <motion.div key={resource.id} layout="position" className="grid"
+              initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={CARD_OUT}>
+              <ResourceCard resource={resource} gaps={gaps} recommended={picks.has(resource.id)} onTaken={onTaken} />
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+    </MotionConfig>
   );
 }
 

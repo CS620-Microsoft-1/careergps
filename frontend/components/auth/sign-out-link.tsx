@@ -15,7 +15,7 @@ export function SignOutLink({ className }: { className?: string }) {
   }
 
   return (
-    <button type="button" onClick={signOut} className={cn("text-sm font-bold hover:underline", className)}>
+    <button type="button" onClick={signOut} className={cn("text-sm font-bold underline-offset-4 hover:underline", className)}>
       Sign out
     </button>
   );

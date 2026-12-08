@@ -57,8 +57,8 @@ export function DestinationsView() {
         return (
           <button key={key} type="button" aria-pressed={selected} disabled={locked && !selected}
             onClick={() => { setSwitched(true); void switchTo(key); }}
-            className={cn("grid gap-4 rounded-2xl border border-border bg-card p-6 text-left shadow-card pressable hover:bg-background enabled:motion-safe:active:scale-[0.98] disabled:opacity-60",
-              selected && "border-2 border-foreground")}>
+            className={cn("grid gap-4 rounded-2xl border border-border bg-card p-6 text-left shadow-card pressable enabled:hover:border-line-strong enabled:hover:bg-card-hover enabled:motion-safe:active:scale-[0.98] disabled:opacity-60",
+              selected && "border-2 border-foreground enabled:hover:border-foreground")}>
             <span className="flex items-baseline justify-between gap-3">
               <span className="text-title">{ROLE_NAMES[key]}</span>
               <span className="font-mono text-xl">{value === null ? "—" : arrived ? <RevealPercent value={value} /> : percent(value)}</span>
@@ -82,7 +82,7 @@ export function DestinationsView() {
       })}
       {snapshot && explored.length < FAMILIES.length && (
         <Link href={ADD_DESTINATION_HREF}
-          className="grid min-h-40 place-content-center justify-items-center gap-2 rounded-2xl border border-dashed border-line-strong p-6 text-center pressable hover:bg-card motion-safe:active:scale-[0.98]">
+          className="grid min-h-40 place-content-center justify-items-center gap-2 rounded-2xl border border-dashed border-line-strong p-6 text-center pressable hover:border-foreground hover:bg-card motion-safe:active:scale-[0.98]">
           <span aria-hidden className="grid size-10 place-items-center rounded-full bg-accent"><Plus className="size-5" /></span>
           <span className="text-title">Add a destination</span>
           <span className="text-sm text-muted-foreground">Compare your résumé with another role</span>
@@ -134,7 +134,7 @@ function Market({ data, report, family }: { data: MarketDemandSnapshot; report: 
       <section aria-labelledby="asked" className="rounded-2xl border border-border bg-card p-6 shadow-card sm:p-8">
         <div className="flex items-baseline justify-between gap-3">
           <h3 id="asked" className="text-title">Most-asked skills</h3>
-          <Link href="/gaps" className="text-sm font-bold hover:underline">See your gaps</Link>
+          <Link href="/gaps" className="text-sm font-bold underline-offset-4 hover:underline">See your gaps</Link>
         </div>
         <ul className="mt-5 grid gap-4">
           {top.map((skill) => {
@@ -155,7 +155,7 @@ function Market({ data, report, family }: { data: MarketDemandSnapshot; report: 
         </ul>
         <p className="mt-5 text-sm text-muted-foreground">Bars show the share of postings that require or prefer each skill.</p>
         <details className="details-smooth mt-4 border-t border-border pt-4 text-sm text-muted-foreground">
-          <summary className="cursor-pointer font-bold text-foreground">About this data</summary>
+          <summary className="cursor-pointer font-bold text-foreground underline-offset-4 hover:underline">About this data</summary>
           <p className="mt-2">{data.source_description}</p>
           {data.coverage_limitations.length > 0 && <ul className="mt-2 list-disc pl-5">{data.coverage_limitations.map((item) => <li key={item}>{item}</li>)}</ul>}
         </details>
@@ -168,7 +168,7 @@ function Market({ data, report, family }: { data: MarketDemandSnapshot; report: 
             <p className="font-bold">Biggest gap: {skillLabel(biggest.skill_id)}</p>
             <p className="mt-1 text-sm/6">
               {percent(biggest.demand.required_ratio + biggest.demand.preferred_only_ratio)} of postings ask for it.{" "}
-              {planned ? "It’s already in your action plan." : <Link href={`/resources?gap=${biggest.skill_id}`} className="font-bold underline">Find ways to close it</Link>}
+              {planned ? "It’s already in your action plan." : <Link href={`/resources?gap=${biggest.skill_id}`} className="font-bold link-inline">Find ways to close it</Link>}
             </p>
           </div>
         </section>}

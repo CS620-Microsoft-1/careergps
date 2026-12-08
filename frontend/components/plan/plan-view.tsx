@@ -66,7 +66,7 @@ export function PlanView() {
         <div role="group" aria-label="View" className="flex rounded-full bg-sunken p-1">
           {(["flowchart", "list"] as const).map((key) => (
             <button key={key} type="button" aria-pressed={view === key} onClick={() => setView(key)}
-              className={cn("h-9 rounded-full px-4 text-sm font-bold text-muted-foreground capitalize",
+              className={cn("h-9 rounded-full px-4 text-sm font-bold text-muted-foreground capitalize transition-colors hover:text-foreground",
                 view === key && "bg-card text-foreground shadow-card")}>{key}</button>
           ))}
         </div>
@@ -98,7 +98,7 @@ export function PlanView() {
               </DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
-          {!canSuggest ? <Link href="/gaps" className="text-xs/5 text-muted-foreground underline">Complete skill gap analysis</Link>
+          {!canSuggest ? <Link href="/gaps" className="text-xs/5 text-muted-foreground link-inline">Complete skill gap analysis</Link>
             : !hasGaps && <p className="text-xs/5 text-muted-foreground">No gaps to plan for</p>}
         </div>}
       </div>} />
@@ -112,7 +112,7 @@ export function PlanView() {
     {!loaded || plan.status === "loading" ? <p role="status" className="flex items-center gap-2 text-muted-foreground"><LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />Loading your plan…</p>
       // No snapshot because the profile couldn't be loaded, not because there's no résumé.
       : !snapshot && error ? <p role="alert" className="rounded-2xl bg-danger-soft p-6">{error}</p>
-      : !snapshot ? <p className="rounded-2xl border border-border bg-card p-6">Upload your résumé first. <Link href="/onboarding" className="font-bold underline">Upload résumé</Link></p>
+      : !snapshot ? <p className="rounded-2xl border border-border bg-card p-6">Upload your résumé first. <Link href="/onboarding" className="font-bold link-inline">Upload résumé</Link></p>
       : plan.status === "error" ? <p role="alert" className="rounded-2xl bg-danger-soft p-6">{plan.error}</p>
       : total === 0 ? <div className="grid justify-items-center gap-3 rounded-2xl border border-border bg-card px-6 py-14 text-center">
         <h2 className="text-section">Your plan is empty</h2>
@@ -120,11 +120,11 @@ export function PlanView() {
         <Button asChild size="lg" className="mt-2"><Link href={gaps[0] ? `/resources?gap=${gaps[0]}` : "/resources"}>Browse resources<ArrowRight data-icon="inline-end" /></Link></Button>
         {canSuggest && hasGaps && !suggesting && <p className="text-sm text-muted-foreground">
           <button type="button" onClick={() => setSuggesting("top")}
-            className="min-h-9 underline underline-offset-4 hover:text-foreground">or let us suggest a plan</button>
+            className="min-h-9 link-inline hover:text-foreground">or let us suggest a plan</button>
           {canChoose && <>
             {", "}
             <button type="button" onClick={() => setSuggesting("choose")}
-              className="min-h-9 underline underline-offset-4 hover:text-foreground">or choose the gaps to plan for</button>
+              className="min-h-9 link-inline hover:text-foreground">or choose the gaps to plan for</button>
           </>}
         </p>}
       </div>
@@ -132,7 +132,7 @@ export function PlanView() {
         {plan.actionError && <p role="alert" className="text-sm text-destructive">{plan.actionError}</p>}
         <div className="grid gap-4 md:grid-cols-2">
           <div className="flex items-center gap-4 rounded-2xl border border-border bg-card px-6 py-5 shadow-card">
-            <MatchRing value={ordered.done.length / total} size={52} stroke={6} label={null} className="[&_p]:hidden" />
+            <MatchRing value={ordered.done.length / total} size={52} stroke={6} label={null} reveal className="[&_p]:hidden" />
             <div><p className="font-mono text-xl font-medium"><NumberFlow value={ordered.done.length} {...numberTiming(280)} /> of <NumberFlow value={total} {...numberTiming(280)} /></p><p className="text-sm text-muted-foreground">steps done</p></div>
           </div>
           <div className="rounded-2xl border border-border bg-card px-6 py-5 shadow-card">
@@ -161,7 +161,7 @@ export function PlanView() {
           <section aria-labelledby="change" className="rounded-2xl border border-border bg-card p-6 shadow-card">
             <h2 id="change" className="text-title">Want a different order?</h2>
             <p className="mt-2 text-sm/6 text-muted-foreground">Mark steps done as you go, or remove the ones you won’t do. Save others from Resources and they slot in by gap.</p>
-            <Link href="/resources" className="mt-3 inline-block font-bold underline">Manage saved resources</Link>
+            <Link href="/resources" className="mt-3 inline-block font-bold link-inline">Manage saved resources</Link>
           </section>
         </div>
       </div>}
@@ -219,7 +219,7 @@ function Flowchart({ ordered, role }: { ordered: OrderedPlan; role: string }) {
             {ordered.alongside.map((step) => <motion.li key={step.resource.id} layout="position" layoutId={`plan-step-${step.resource.id}`}><PlanNode step={step} state="alongside" label="Alongside" /></motion.li>)}
             <motion.li layout="position" className="text-sm text-muted-foreground">Keep going weekly while you work through the main path.</motion.li>
           </ul> : <p className="rounded-xl border border-dashed border-line-strong p-5 text-sm text-muted-foreground">
-            Clubs and meetups you save run here, next to the main path. <Link href="/resources" className="font-bold text-foreground underline">Find one</Link>
+            Clubs and meetups you save run here, next to the main path. <Link href="/resources" className="font-bold text-foreground link-inline">Find one</Link>
           </p>}
         </div>
       </div>
@@ -258,7 +258,7 @@ function PlanNode({ step, state, label }: { step: PlanStep; state: "done" | "nex
             : [kind, state === "done" ? "" : resource.meta, closes].filter(Boolean).join(" · ")}</p>
         </div>
         {state !== "next" && <Button size="icon-xs" variant="ghost" aria-label={`Remove ${resource.title} from plan`} disabled={busy}
-          onClick={() => void plan.remove(resource.id)} className="opacity-60 hover:opacity-100"><X /></Button>}
+          onClick={() => void plan.remove(resource.id)} className="text-muted-foreground hover:text-foreground"><X /></Button>}
       </div>
       <div className={cn("flex flex-wrap gap-2", state === "next" ? "mt-5" : "mt-3 sm:ml-11")}>
         {state === "next" && resource.url && <Button asChild>
