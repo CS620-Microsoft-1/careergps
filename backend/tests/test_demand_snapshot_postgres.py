@@ -55,7 +55,8 @@ class DemandSnapshotPostgresTests(unittest.TestCase):
         self.counter = 0
         self.addCleanup(market.use_snapshot, *market.current_market())
 
-    def add(self, family="software_engineer", *, company="acme", minutes_ago=0, requirement="Python") -> uuid.UUID:
+    def add(self, family="software_engineer", *, company="acme", minutes_ago=0, requirement="Python",
+            seniority=None) -> uuid.UUID:
         """One analyzed posting with one required qualification."""
         self.counter += 1
         posting_id, seen = uuid.uuid4(), NOW - timedelta(minutes=minutes_ago)
@@ -67,7 +68,7 @@ class DemandSnapshotPostgresTests(unittest.TestCase):
                                    last_seen_at=seen, content_hash=f"h{self.counter}"))
             session.flush()
             session.add(JobPostingAnalysis(job_posting_id=posting_id, job_family=family, source_content_hash=f"h{self.counter}",
-                                           agent_version="job-analysis-agent 3", analyzed_at=NOW))
+                                           seniority=seniority, agent_version="job-analysis-agent 3", analyzed_at=NOW))
             session.flush()
             session.add(JobAnalysisQualification(job_posting_id=posting_id, position=0, value=f"Must know {requirement}.",
                                                  evidence=EVIDENCE, level="required", categories=["skill"]))
@@ -93,6 +94,14 @@ class DemandSnapshotPostgresTests(unittest.TestCase):
         # Plain "newest" would take three from big; turns take big, software_engineer-0 and small.
         self.assertEqual(3, provenance["company_coverage"]["software_engineer"])
         self.assertTrue(provenance["posting_window"].startswith("first seen "))
+
+    def test_senior_postings_are_left_out(self) -> None:
+        self.fill(1)
+        for level in ("intern", "new_grad", "multiple_levels", "senior", "staff", "principal"):
+            self.add(company=level, seniority=level)
+        _, snapshot, _ = self.build()
+        # fill's untagged posting plus intern, new_grad and multiple_levels.
+        self.assertEqual(4, snapshot["families"]["software_engineer"]["total_job_count"])
 
     def test_a_thin_role_stops_the_build(self) -> None:
         self.fill(2)
