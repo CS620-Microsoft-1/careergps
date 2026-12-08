@@ -15,9 +15,15 @@ from fastapi import HTTPException
 from app.api.routes import resources as routes
 from app.api.routes.resources import inputs_from_report, projects_from_skill_gap, RunProjectRequest
 from app.services.resources_agent import rank_projects
+from app.services.run_cache import JsonRunCache
 
 
 class HandoffTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.cache = JsonRunCache(Path(directory.name))
+
     def test_free_form_project_recommendations_require_login(self):
         from fastapi.testclient import TestClient
         from app.api import deps
@@ -61,23 +67,23 @@ class HandoffTest(unittest.TestCase):
         configured = SimpleNamespace(resources_project_endpoint="https://example.test")
         with patch("app.api.routes.resources.get_settings", return_value=configured), \
              patch("app.api.routes.resources.recommend_projects", return_value={"recommendations": []}) as recommend:
-            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager())
+            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager(), self.cache)
             self.assertEqual(recommend.call_args.kwargs["skill_gaps"], ["Frontend development"])
         with self.assertRaises(HTTPException) as error:
-            projects_from_skill_gap(RunProjectRequest(run_id="one"), SimpleNamespace(id=uuid4()), accounts, Manager())
+            projects_from_skill_gap(RunProjectRequest(run_id="one"), SimpleNamespace(id=uuid4()), accounts, Manager(), self.cache)
         self.assertEqual(error.exception.status_code, 404)
         run.resume_id = uuid4()
         with self.assertRaises(HTTPException) as error:
-            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager())
+            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager(), self.cache)
         self.assertEqual(error.exception.status_code, 409)
         run.resume_id, run.status = rid, "running"
         with self.assertRaises(HTTPException) as error:
-            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager())
+            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager(), self.cache)
         self.assertEqual(error.exception.status_code, 409)
         self.assertNotIn("failed", error.exception.detail)
         run.status = "failed"
         with self.assertRaises(HTTPException) as error:
-            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager())
+            projects_from_skill_gap(RunProjectRequest(run_id="one"), user, accounts, Manager(), self.cache)
         self.assertEqual(error.exception.status_code, 409)
         self.assertIn("failed", error.exception.detail)
 
@@ -115,12 +121,11 @@ class ProjectPicksTest(unittest.TestCase):
         self.manager = SimpleNamespace(get=lambda identifier, user_id: run)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        patcher = patch.object(routes, "PROJECT_PICKS_DIR", Path(directory.name))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.cache = JsonRunCache(Path(directory.name))
 
     def call(self):
-        return projects_from_skill_gap(RunProjectRequest(run_id="one"), self.user, self.accounts, self.manager)
+        return projects_from_skill_gap(RunProjectRequest(run_id="one"), self.user, self.accounts, self.manager,
+                                       self.cache)
 
     def test_without_the_agent_uses_rules(self):
         with patch.object(routes, "get_settings", return_value=SimpleNamespace(resources_project_endpoint=None)), \
