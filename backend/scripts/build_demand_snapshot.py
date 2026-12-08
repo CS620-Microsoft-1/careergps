@@ -5,7 +5,8 @@ Run from backend/ weekly after the job analysis (.github/workflows/ingest-postin
     python -m scripts.build_demand_snapshot             # save a new snapshot if the sample changed
     python -m scripts.build_demand_snapshot --dry-run   # print the sample and changes; write nothing
 
-Each role uses up to --per-role analyzed postings (all of them when it has fewer), companies taking
+Senior-and-above postings are left out: students apply to internships and early-career roles, and
+senior postings outnumber those several times over. Each role uses up to --per-role analyzed postings (all of them when it has fewer), companies taking
 turns newest first: every company's newest posting, then every company's second newest, and so on. A
 weekly ingest adds its postings in one batch, ordered by company, so plain "newest" would sample only
 the last few companies of that batch. They are counted with the frozen rules in scripts/demand_rules
@@ -26,7 +27,7 @@ from pathlib import Path
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_ROOT))
 
-from sqlalchemy import func, select  # noqa: E402
+from sqlalchemy import func, or_, select  # noqa: E402
 from sqlalchemy.orm import Session  # noqa: E402
 
 from app.models import JobAnalysisQualification, JobPosting, JobPostingAnalysis, MarketDemandRecord  # noqa: E402
@@ -37,6 +38,8 @@ from scripts.demand_rules.taxonomy import CATALOG, VERSION  # noqa: E402
 
 PER_ROLE = 400  # about ±5 points on a demand percentage
 MIN_POSTINGS = 50
+# Untagged and multiple_levels postings stay in: they are mostly open to early-career applicants.
+SENIOR_LEVELS = ("senior", "staff", "senior_staff", "principal", "manager")
 COUNT_FIELDS = (
     "required_job_count", "preferred_only_job_count", "unspecified_job_count",
     "required_ratio", "preferred_only_ratio", "unspecified_ratio",
@@ -116,7 +119,9 @@ def build(session: Session, *, per_role: int = PER_ROLE, min_postings: int = MIN
         ranked = (select(JobPostingAnalysis.job_posting_id, JobPostingAnalysis.source_content_hash,
                          JobPosting.first_seen_at, JobPosting.company_slug, turn)
                   .join(JobPosting, JobPosting.id == JobPostingAnalysis.job_posting_id)
-                  .where(JobPostingAnalysis.job_family == family).subquery())
+                  .where(JobPostingAnalysis.job_family == family,
+                         or_(JobPostingAnalysis.seniority.is_(None),
+                             JobPostingAnalysis.seniority.not_in(SENIOR_LEVELS))).subquery())
         rows = session.execute(select(ranked).order_by(ranked.c.turn, ranked.c.first_seen_at.desc(),
                                                        ranked.c.job_posting_id.desc()).limit(per_role)).all()
         if len(rows) < min_postings:
@@ -139,13 +144,14 @@ def build(session: Session, *, per_role: int = PER_ROLE, min_postings: int = MIN
     seen = [row.first_seen_at for _, row in sampled]
     provenance = {
         "snapshot_generated_at": analysis["generated_at"],
-        "source_description": (f"The newest {per_role} analyzed postings per role in the CareerGPS database "
+        "source_description": (f"The newest {per_role} analyzed early-career postings per role in the CareerGPS database "
                                "(job_postings_analyses), counted with the frozen demand rules."),
         "posting_window": _window(min(seen), max(seen)),
         "company_coverage": {family: len({row.company_slug for f, row in sampled if f == family}) for family in CATALOG},
         "coverage_limitations": [
             f"Up to {per_role} most recent postings per role by first-seen date; roles with fewer use all of them.",
             "Only the job boards in data/companies.yaml; no geographic filter.",
+            "Senior, staff, principal and manager postings are excluded.",
             "The role is the job analysis Agent's classification of each posting.",
         ],
     }
