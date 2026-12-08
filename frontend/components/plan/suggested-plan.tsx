@@ -2,16 +2,17 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { Check, ChevronDown, CircleCheck, ListChecks, LoaderCircle, Plus, RotateCcw, X } from "lucide-react";
+import { Bookmark, Check, ChevronDown, CircleCheck, ListChecks, LoaderCircle, Plus, RotateCcw, X } from "lucide-react";
 
 import { RESOURCE_TYPES, ResourceIcon, skillLabel } from "@/components/career/route-parts";
-import { type SuggestedEntries, usePlan } from "@/components/plan/plan-provider";
+import { usePlan } from "@/components/plan/plan-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { GapPicker } from "@/components/plan/gap-picker";
 import { PlanBuilding } from "@/components/plan/plan-building";
 import { streamActionPlanSuggestions } from "@/lib/api/action-plans";
 import { errorMessage } from "@/lib/api/client";
+import { savedPlanBody } from "@/lib/api/saved-plans";
 import { cn } from "@/lib/utils";
 import type { ActionPlan, ActionPlanBuildStage, ActionPlanItem, ActionPlanSuggestions, JobFamily, Resource } from "@/types/api";
 
@@ -26,15 +27,11 @@ const names = (skillIds: string[]) => skillIds.map(skillLabel).join(", ");
 const delay = (ms: number) => ({ "--delay": `${ms}ms` }) as React.CSSProperties;
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** "Add all" keeps the plan's order; a card added on its own slots in by gap like any saved resource. */
-const entriesFor = (plan: ActionPlan): SuggestedEntries => ({
-  steps: plan.steps.map((item) => item.resource_id),
-  alongside: plan.alongside.map((item) => item.resource_id),
-});
-
 /**
  * An optional suggested plan on the Action plan page. It asks the backend once when it opens; nothing in
- * the saved plan changes until the student adds a card or clicks "Add all to my plan".
+ * the saved plan changes until the student adds a card or clicks "Save plan". Saving keeps the plan as a
+ * saved plan (title, summary, steps with their reasons) and adds all its resources in its order; a card
+ * added on its own slots in by gap like any saved resource.
  * gapOrder: the student's gaps, biggest first (rankGaps), to order the skills strip.
  * choose: the student first picks the gaps (GapPicker), and the plan is built for those only.
  */
@@ -44,7 +41,7 @@ export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
   const plan = usePlan();
   const [state, setState] = useState<State>(choose ? { status: "choosing" } : { status: "loading", stages: [] });
   const [picked, setPicked] = useState<string[]>([]);
-  const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const controller = useRef<AbortController | null>(null);
 
   const load = useCallback((skillIds?: string[]) => {
@@ -87,14 +84,13 @@ export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
   };
 
   const suggested = state.status === "ready" ? state.suggestions.plans[0] ?? null : null;
-  const entries = suggested ? entriesFor(suggested) : null;
-  const allInPlan = Boolean(entries) && [...entries!.steps, ...entries!.alongside].every((id) => plan.saved.has(id));
 
-  const addAll = async () => {
-    if (!entries) return;
-    setAdding(true);
-    const ok = await plan.addSuggested(entries);
-    setAdding(false);
+  // Saved even when every resource is already in the plan: the saved plan keeps its own title, order and reasons.
+  const save = async () => {
+    if (!suggested || state.status !== "ready") return;
+    setSaving(true);
+    const ok = await plan.savePlan(savedPlanBody(state.suggestions, suggested, gapOrder));
+    setSaving(false);
     if (ok) onClose();
   };
 
@@ -156,17 +152,18 @@ export function SuggestedPlan({ family, gapOrder, onClose, choose = false }: {
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5">
           <p className="min-w-0 basis-60 text-sm/6 text-muted-foreground">
-            {state.suggestions.source === "rules" ? "Built from your gap ranking." : "Add the steps you want, or the whole plan."}
+            {state.suggestions.source === "rules" ? "Built from your gap ranking. Save it to keep it with your plans."
+              : "Add the steps you want, or save the whole plan."}
           </p>
           <div className="flex flex-wrap gap-2">
-            {choose && <Button variant="ghost" size="lg" onClick={changeGaps} disabled={adding}>
+            {choose && <Button variant="ghost" size="lg" onClick={changeGaps} disabled={saving}>
               <ListChecks data-icon="inline-start" />Change gaps
             </Button>}
-            <Button variant="ghost" size="lg" onClick={onClose} disabled={adding}>Dismiss</Button>
-            <Button size="lg" onClick={() => void addAll()} disabled={adding || allInPlan}>
-              {adding ? <LoaderCircle data-icon="inline-start" className="motion-safe:animate-spin" />
-                : allInPlan ? <Check data-icon="inline-start" /> : <Plus data-icon="inline-start" />}
-              {allInPlan ? "All in your plan" : "Add all to my plan"}
+            <Button variant="ghost" size="lg" onClick={onClose} disabled={saving}>Dismiss</Button>
+            <Button size="lg" onClick={() => void save()} disabled={saving}>
+              {saving ? <LoaderCircle data-icon="inline-start" className="motion-safe:animate-spin" />
+                : <Bookmark data-icon="inline-start" />}
+              {saving ? "Saving…" : "Save plan"}
             </Button>
           </div>
         </div>
