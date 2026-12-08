@@ -107,15 +107,10 @@ def inputs_from_report(report: dict, family: str) -> dict:
     return {"career_path": FAMILY_TO_CATALOG[family], "existing_skills": [], "skill_gaps": gaps, "verified_skill_gaps": verified_skill_gaps}
 
 
-@router.post("/resources/projects/from-skill-gap")
-def projects_from_skill_gap(
-    request: RunProjectRequest,
-    user: User = Depends(get_current_db_user),
-    accounts: AccountService = Depends(get_account_service),
-    manager: SkillGapRunManager = Depends(get_skill_gap_run_manager),
-):
+def _completed_run(run_id: str, user: User, accounts: AccountService, manager: SkillGapRunManager):
+    """The user's completed analysis for the résumé its role uses now, or the HTTP error saying why not."""
     try:
-        run = manager.get(request.run_id, user_id=user.id)
+        run = manager.get(run_id, user_id=user.id)
     except KeyError:
         raise HTTPException(status_code=404, detail="Analysis run not found.") from None
     except (OSError, ValueError):
@@ -128,6 +123,17 @@ def projects_from_skill_gap(
         raise HTTPException(status_code=409, detail="Skill-gap analysis failed. Run it again.")
     if run.status != "completed" or not isinstance(run.report, dict):
         raise HTTPException(status_code=409, detail="Skill-gap analysis is not complete.")
+    return run
+
+
+@router.post("/resources/projects/from-skill-gap")
+def projects_from_skill_gap(
+    request: RunProjectRequest,
+    user: User = Depends(get_current_db_user),
+    accounts: AccountService = Depends(get_account_service),
+    manager: SkillGapRunManager = Depends(get_skill_gap_run_manager),
+):
+    run = _completed_run(request.run_id, user, accounts, manager)
     accounts.end_reads()  # the resources Agent can take tens of seconds; don't hold a transaction
     try:
         inputs = inputs_from_report(run.report, run.job_family)
