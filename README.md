@@ -4,6 +4,8 @@ CareerGPS shows students how close their résumé is to a target role and what t
 résumé with skill demand from real job postings, ranks the gaps, suggests courses, certifications, projects
 and clubs that close them, and turns the picks into an ordered action plan.
 
+**Repository:** https://github.com/CS620-Microsoft-1/careergps
+
 **Try it:** https://careergps-web.braveocean-bda6ef4f.northcentralus.azurecontainerapps.io
 
 Sign up with an email address (you'll get a confirmation email), upload a PDF or DOCX résumé, and pick a role.
@@ -26,6 +28,19 @@ The first analysis can take a few minutes.
 
 The app's pages: **Home** (match, top gaps, next step), **Destinations** (compare roles), **Gaps**,
 **Resources**, **Action plan** and **Profile** (résumé versions, account).
+
+## What works and what doesn't
+
+Students can complete the steps above, from uploading a résumé to exporting a plan. A few limits remain:
+
+- CareerGPS supports the three roles listed above.
+- Campus courses and student organizations currently focus on UW–Madison.
+- Copilot can explain a plan, but students have to add or remove items on the app's pages.
+
+## What we'd work on next
+
+We'd start by asking recruiters and engineers to review the same sample résumés and target roles.
+We'd compare their top skill gaps with CareerGPS's rankings and ask which suggested projects or courses would help a student demonstrate those skills. Where reviewers disagree with CareerGPS, we'd check the résumé evidence, scoring rules and resource matches to see what needs to change.
 
 ## How it works
 
